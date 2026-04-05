@@ -1,0 +1,454 @@
+/* Dark fantasy color scheme */
+
+Screen {
+    background: #0a0a0a;
+}
+
+/* ---- Title Screen ---- */
+
+TitleScreen {
+    align: center middle;
+}
+
+#title-container {
+    width: 60;
+    height: auto;
+    padding: 1 2;
+    border: heavy $accent;
+    background: #111111;
+}
+
+#game-title {
+    text-align: center;
+    color: #c4a44a;
+    text-style: bold;
+    padding: 1 0;
+}
+
+#title-subtitle {
+    text-align: center;
+    color: #666666;
+    padding: 0 0 1 0;
+}
+
+#title-menu {
+    width: 100%;
+    height: auto;
+}
+
+#title-menu Button {
+    width: 100%;
+    margin: 0 4 1 4;
+    background: #1a1a1a;
+    color: #c4a44a;
+    border: solid #333333;
+}
+
+#title-menu Button:hover {
+    background: #2a1a0a;
+    border: solid #c4a44a;
+}
+
+#title-menu Button:focus {
+    background: #2a1a0a;
+    border: solid #c4a44a;
+    text-style: bold;
+}
+
+
+/* ---- Character Creation ---- */
+
+CharacterCreationScreen {
+    align: center middle;
+}
+
+#creation-container {
+    width: 60;
+    height: auto;
+    padding: 1 2;
+    border: heavy $accent;
+    background: #111111;
+}
+
+#creation-title {
+    text-align: center;
+    color: #c4a44a;
+    text-style: bold;
+    padding: 0 0 1 0;
+}
+
+.stat-row {
+    height: 3;
+    layout: horizontal;
+    padding: 0 1;
+    align: left middle;
+}
+
+.stat-label {
+    width: 6;
+    color: #aaaaaa;
+    content-align: left middle;
+}
+
+.stat-btn {
+    width: 5;
+    min-width: 5;
+    background: #1a1a1a;
+    color: #c4a44a;
+    border: solid #333333;
+}
+
+.stat-btn:hover {
+    background: #2a1a0a;
+    border: solid #c4a44a;
+}
+
+.stat-value {
+    width: 6;
+    color: #c4a44a;
+    text-style: bold;
+    content-align: center middle;
+}
+
+.stat-mod {
+    width: 8;
+    color: #888888;
+    content-align: center middle;
+}
+
+#creation-buttons {
+    layout: horizontal;
+    height: 3;
+    padding: 1 2 0 2;
+}
+
+#creation-buttons Button {
+    width: 1fr;
+    margin: 0 1;
+    background: #1a1a1a;
+    color: #c4a44a;
+    border: solid #333333;
+}
+
+#creation-buttons Button:hover {
+    background: #2a1a0a;
+    border: solid #c4a44a;
+}
+
+#name-input {
+    margin: 0 1 1 1;
+}
+
+#name-input Input {
+    background: #1a1a1a;
+    color: #cccccc;
+    border: solid #333333;
+}
+
+#stat-points-remaining {
+    text-align: center;
+    color: #888888;
+    padding: 0 0 1 0;
+}
+
+
+/* ---- Settings Screen ---- */
+
+SettingsScreen {
+    align: center middle;
+}
+
+#settings-container {
+    width: 65;
+    height: 1fr;
+    max-height: 35;
+    padding: 1 2;
+    border: heavy $accent;
+    background: #111111;
+}
+
+#settings-title {
+    text-align: center;
+    color: #c4a44a;
+    text-style: bold;
+    height: 1;
+    margin: 0 0 1 0;
+}
+
+.settings-label {
+    height: 1;
+    color: #888888;
+    margin: 1 0 0 0;
+}
+
+#model-input, #apikey-input {
+    background: #1a1a1a;
+    color: #cccccc;
+    border: solid #333333;
+}
+
+#model-input:focus, #apikey-input:focus {
+    border: solid #c4a44a;
+}
+
+#model-hint {
+    color: #555555;
+    height: 1;
+}
+
+#settings-status {
+    text-align: center;
+    height: auto;
+    margin: 1 0 0 0;
+}
+
+#test-prompt-output {
+    height: auto;
+    max-height: 4;
+    color: #aaaaaa;
+    padding: 0 1;
+}
+
+.settings-btn {
+    width: 100%;
+    margin: 1 2 0 2;
+    background: #1a1a1a;
+    color: #c4a44a;
+    border: solid #333333;
+}
+
+.settings-btn:hover {
+    background: #2a1a0a;
+    border: solid #c4a44a;
+}
+
+
+/* ---- Loading Screen ---- */
+
+LoadingScreen {
+    align: center middle;
+}
+
+#loading-container {
+    width: 60;
+    height: 20;
+    padding: 1 2;
+    border: heavy #c4a44a;
+    background: #111111;
+}
+
+#loading-title {
+    text-align: center;
+    color: #c4a44a;
+    text-style: bold;
+    height: 1;
+    margin: 0 0 1 0;
+}
+
+#loading-status {
+    text-align: center;
+    color: #aaaaaa;
+    height: 1;
+}
+
+#loading-bar {
+    text-align: center;
+    height: 1;
+}
+
+#loading-spinner {
+    height: 1;
+    color: #c4a44a;
+}
+
+#loading-log {
+    height: 1fr;
+    background: #0a0a0a;
+    border: solid #222222;
+    padding: 0 1;
+    scrollbar-color: #333333;
+}
+
+
+/* ---- Game Screen ---- */
+
+GameScreen {
+    layout: vertical;
+}
+
+#stats-bar {
+    dock: top;
+    height: 3;
+    background: #111111;
+    border: solid #333333;
+    border-title-color: #c4a44a;
+    border-title-style: bold;
+    padding: 0 1;
+    color: #aaaaaa;
+}
+
+#perf-monitor {
+    dock: top;
+    height: 1;
+    background: #0a0a0a;
+    color: #555555;
+    padding: 0 1;
+}
+
+#narrative-log {
+    height: 1fr;
+    background: #0a0a0a;
+    padding: 0 1;
+    border: solid #222222;
+    border-title-color: #c4a44a;
+    border-title-style: bold;
+    scrollbar-color: #333333;
+    scrollbar-color-hover: #555555;
+    scrollbar-color-active: #c4a44a;
+}
+
+#action-panel {
+    dock: bottom;
+    height: auto;
+    max-height: 10;
+    background: #111111;
+    border: solid #333333;
+    border-title-color: #c4a44a;
+    border-title-style: bold;
+    padding: 0 1;
+    color: #aaaaaa;
+}
+
+#player-input {
+    dock: bottom;
+    background: #1a1a1a;
+    color: #cccccc;
+    border: solid #333333;
+    margin: 0 1;
+}
+
+#player-input:focus {
+    border: solid #c4a44a;
+}
+
+/* Footer */
+Footer {
+    dock: bottom;
+    background: #111111;
+    color: #888888;
+}
+
+/* Toast notifications */
+Toast {
+    padding: 1 2;
+    margin: 1 2;
+    background: #1a1a1a;
+    border: solid #333333;
+}
+
+Toast.-information {
+    border: solid #c4a44a;
+    color: #c4a44a;
+}
+
+Toast.-warning {
+    border: solid #cc8844;
+    color: #cc8844;
+}
+
+Toast.-error {
+    border: solid #cc4444;
+    color: #cc4444;
+}
+
+/* Loading indicator */
+LoadingIndicator {
+    color: #c4a44a;
+}
+
+
+/* ---- Game Over ---- */
+
+GameOverScreen {
+    align: center middle;
+}
+
+#gameover-container {
+    width: 50;
+    height: auto;
+    padding: 2 3;
+    border: heavy #8b0000;
+    background: #111111;
+}
+
+#gameover-title {
+    text-align: center;
+    color: #8b0000;
+    text-style: bold;
+    padding: 0 0 1 0;
+}
+
+#gameover-summary {
+    color: #aaaaaa;
+    padding: 1 0;
+}
+
+#gameover-buttons {
+    layout: horizontal;
+    height: 3;
+    padding: 1 0 0 0;
+}
+
+#gameover-buttons Button {
+    width: 1fr;
+    margin: 0 1;
+    background: #1a1a1a;
+    color: #c4a44a;
+    border: solid #333333;
+}
+
+
+/* ---- Inventory Modal ---- */
+
+#inventory-modal {
+    align: center middle;
+}
+
+#inventory-container {
+    width: 70;
+    height: 22;
+    background: #111111;
+    border: heavy #c4a44a;
+    padding: 1 2;
+}
+
+#inventory-title {
+    text-align: center;
+    color: #c4a44a;
+    text-style: bold;
+    height: 1;
+    margin: 0 0 1 0;
+}
+
+#inventory-table {
+    height: 1fr;
+}
+
+#inventory-actions-hint {
+    height: 1;
+    color: #888888;
+    margin: 1 0 0 0;
+}
+
+.inv-btn {
+    width: 100%;
+    margin: 0 2;
+    background: #1a1a1a;
+    color: #c4a44a;
+    border: solid #333333;
+}
+
+.inv-btn:hover {
+    background: #2a1a0a;
+    border: solid #c4a44a;
+}
