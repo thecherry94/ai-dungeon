@@ -1,0 +1,211 @@
+# Catacombs -- LLM-Powered Dark Fantasy Roguelike
+
+## Project Overview
+
+A terminal-based dark fantasy roguelike where an LLM acts as a **dungeon master narrator**, NOT the game engine. The game engine is deterministic Python. The LLM generates dungeon layouts, populates rooms with content on-the-fly, narrates events in character, and responds to player free-text through a DM persona. It never makes mechanical decisions.
+
+**Core Principle:** The LLM is the DM's voice -- the engine rolls all dice and owns all state.
+
+## Architecture
+
+```
+Player Input
+    │
+    ├── Number → Engine (deterministic action processing)
+    │                │
+    │                ├── owns HP, inventory, location, flags, combat
+    │                ├── calculates combat (d20 rolls, damage dice)
+    │                ├── validates player actions
+    │                └── decides WHAT happens → Narrator decides HOW it's described
+    │
+    └── Free text → Narrator (DM persona responds, may trigger secrets)
+                         │
+                         └── LLM parses intent, reacts in-world
+                             Secret discovery via [SECRET:id] tag parsing
+```
+
+### Hybrid World Generation
+
+**Phase A -- Skeleton (game start, slow)**
+- LLM generates a node graph of ~14 rooms with names, tags, connections, and flags (has_npc, has_items, has_locked_door, has_hidden_passage).
+- Output is structured JSON validated against `DungeonSkeleton` Pydantic schema. Retried on parse failure.
+- Skeleton is converted to `Room` objects with exits. Rooms start with placeholder descriptions.
+- A loading screen shows real-time progress as the LLM works.
+
+**Phase B -- Room Detail (on-the-fly, per room)**
+- When the player first enters a room, the LLM generates `RoomDetail`: description, items, NPC, events, and secrets.
+- Generated content is converted to full engine objects (`Item`, `NPC`, `Event`, `RoomSecret`) and merged into `GameState`.
+- Events are added to the `EventEngine` pool.
+- If the LLM is unavailable, hand-authored fallback data from `data/` is used instead.
+
+**Runtime Narration (fast, narrow tasks)**
+- The LLM is called for short, focused narration: room entry, events, combat flavor, death scenes, DM interjections, free-text responses.
+- Each call gets heavy context (location, player state, tension, equipment) but a narrow job.
+- Variety seeds rotate sensory focus (sound, smell, light, texture) to prevent repetition.
+- An anti-repetition system feeds recent narration excerpts back to the LLM with instructions to avoid reusing phrasing.
+- One call = one job. Never multi-task the LLM.
+
+### Event Engine
+
+- Base event probability per turn (~30%), modified by game state (low HP reduces chance, "cursed" flag boosts it).
+- Events are filtered by context: room tag overlap, prerequisite flags, forbidden flags, cooldowns, and streak prevention.
+- Weighted random selection with dynamic adjustments: mercy weighting when HP is low (severity 4+ events get 0.3x weight), escalation when tension is low (severity 3+ events get 2.0x weight).
+- Cooldown system prevents event repetition (configurable per-event, min 3 turns).
+
+### Cascade System
+
+Events can inject follow-up events into the pool with a delay and weight boost:
+```json
+{
+  "inject_events": [
+    {"event_id": "wolves_smell_blood", "delay_turns": 2, "weight_boost": 5.0},
+    {"event_id": "find_healer_cabin", "delay_turns": 4, "weight_boost": 2.0}
+  ]
+}
+```
+Cascades tick down each turn and fire automatically when ready, creating emergent cause-and-effect chains.
+
+### Pacing Controller
+
+A tension tracker (0.0 = boring, 1.0 = overwhelming) that:
+- Decays by 0.05 per uneventful turn.
+- Increases proportional to event severity (severity * 0.08).
+- Forces events (100% chance) when tension drops below 0.2.
+- Suppresses events when tension exceeds 0.8.
+- Prevents streaks of same-tag events (3 in a row triggers variety enforcement).
+
+### Combat System
+
+Turn-based tactical combat with initiative and action economy:
+- **Initiative:** d20 + DEX modifier, sorted highest-first. Determines action order.
+- **Actions:** Attack (d20 + STR mod + weapon bonus vs AC), Defend (+4 AC for the round), Use Item (consumables from inventory), Flee (DEX check vs DC 10 + 2 per living enemy).
+- **Damage:** Weapon dice + STR modifier + weapon bonus. Damage types: slashing, piercing, bludgeoning, fire, cold, poison.
+- **Enemy AI:** Simple deterministic -- attacks by default, 30% chance to defend when below 25% HP.
+- **Loot:** Rolled from NPC loot tables on death (per-item drop chance).
+- **Full round processing:** All combatants act each round in initiative order. Combat ends on all enemies dead (victory), player dead (defeat), or successful flee.
+
+### Room Secrets
+
+Hidden discoverables in rooms, found through free-text interaction:
+- Each secret has a `trigger_concept` (what the player needs to investigate) and reward (item, flag, heal, reveal_exit, or lore).
+- The LLM receives secret data in its prompt and outputs `[SECRET:id]` tags when the player's free text matches a trigger.
+- Secrets can require stat checks (e.g., WIS DC 12) before granting rewards.
+- DM interjections subtly hint at undiscovered secrets (40% chance per action when secrets exist, vs 20% otherwise).
+
+## Tech Stack
+
+- **Language:** Python 3.12+
+- **LLM Backend:** Backend-agnostic via `llm_backend.py` -- Ollama (local) or OpenRouter (cloud), selectable in settings UI
+- **Model:** User-selectable. Default: `qwen3:14b-q4_K_M` for Ollama. OpenRouter supports any model on the platform (qwen3, gemma, mistral, llama, claude, deepseek, etc.)
+- **Terminal UI:** Textual (full TUI framework, not just Rich)
+- **Data:** JSON files on disk for fallback content pools, game state serialization, settings persistence
+- **RNG:** `random.Random(seed)` for deterministic replayability
+- **GPU Monitoring:** pynvml (optional, for F3 performance overlay)
+- **HTTP:** httpx (for OpenRouter API calls)
+
+## Project Structure
+
+```
+ai-dungeon/
+├── CLAUDE.md
+├── ARCHITECTURE.md
+├── .gitignore
+├── main.py              # Entry point -- launches GameApp
+├── schemas.py           # All Pydantic models (single source of truth)
+├── engine.py            # GameEngine -- deterministic core (state, actions, dice, AC, secrets, save/load)
+├── combat.py            # CombatManager -- tactical combat (initiative, attacks, loot, flee)
+├── events.py            # EventEngine + PacingController -- event selection, cascades, tension
+├── world.py             # WorldManager -- room/NPC/item loading and queries (fallback data)
+├── narrator.py          # Narrator -- LLM wrapper (generation, narration, DM persona, anti-repetition)
+├── seeder.py            # Seeder -- hybrid world gen (skeleton at start, room detail on-the-fly)
+├── llm_backend.py       # LLMBackend protocol + OllamaBackend + OpenRouterBackend
+├── ui/
+│   ├── app.py           # GameApp -- Textual App, bridges UI to engine + narrator
+│   ├── screens.py       # TitleScreen, CharacterCreation, Settings, Loading, GameScreen, GameOver, InventoryScreen
+│   ├── widgets.py       # StatsBar, NarrativeLog, ActionPanel, PerfMonitor
+│   └── styles.tcss      # Dark fantasy Textual CSS theme
+├── data/
+│   ├── settings.json    # User settings (backend, model, API key) -- gitignored
+│   ├── rooms/           # Hand-authored fallback room data (test_dungeon.json)
+│   ├── items/           # Hand-authored fallback items (starting_items.json)
+│   ├── npcs/            # Hand-authored fallback NPCs (test_npcs.json)
+│   ├── events/          # Hand-authored fallback events (test_events.json)
+│   └── templates/       # DM persona (dm_persona.md), narration templates (*.txt), variety seeds
+├── saves/               # Game state saves (JSON)
+└── knowledge/           # Textual library docs (local reference)
+```
+
+## LLM Prompt Strategy
+
+- **Generation prompts (Phase A/B):** Ask for structured JSON. Ollama uses `format=schema` for constrained decoding. OpenRouter uses `response_format: json_object` with system prompt injection. Small batches. Validate against Pydantic schemas. Retry on failure (up to 3 attempts). Normalize quirky outputs (models return varied structures -- `_normalize_skeleton` handles common deviations).
+- **Narration prompts (runtime):** Raw text output, no JSON. Heavy context injection (location, player HP/condition, equipment, status effects, tension level). Narrow task. Variety seeds rotate sensory focus. Anti-repetition block feeds back recent narration excerpts.
+- **DM persona:** Loaded from `data/templates/dm_persona.md`. Dark fantasy tone, second person, present tense.
+- **Free-text handling:** Player free text goes to the narrator with room context, NPC names, and undiscovered secrets. The LLM responds in character. Secret triggers are parsed via `[SECRET:id]` tags at the end of responses.
+- **Combat narration:** Short atmospheric flavor lines after mechanical combat results (max 12 words for round flavor, max 60 tokens for individual combat narration).
+- **Never ask for multiple things in one call.** One call = one job.
+
+## Key Data Models (schemas.py)
+
+- `Stats` -- Classic 6 ability scores (STR/DEX/CON/INT/WIS/CHA, range 3-18), D&D-style modifiers
+- `Item` -- Weapons (dice, damage type, bonuses), armor (AC bonus), consumables (HP, status cures/buffs), keys, misc
+- `NPC` -- Stats, HP, AC, equipped weapon, loot table, hostile flag
+- `Room` -- Exits (directional, lockable, hideable), secrets, item/NPC placement, tags
+- `Event` -- Severity 1-5, prerequisites, consequences (HP delta, items, flags), cascade entries, cooldown
+- `CombatState` -- Combatant list sorted by initiative, round tracking, defend/AC bonus tracking
+- `PlayerState` -- Stats, HP, inventory, equipped gear, status effects, position, flags
+- `GameState` -- Top-level container: player, rooms, items, NPCs, turn counter, seed, tension, cooldowns, cascades, combat
+- Generation schemas: `DungeonSkeleton`, `RoomSkeleton`, `RoomDetail`, `GeneratedItem`, `GeneratedNPC`, `GeneratedEvent`, `GeneratedSecret`
+
+## UI Structure
+
+The TUI is built with Textual and uses a dark fantasy aesthetic (gold #c4a44a on dark backgrounds):
+
+- **TitleScreen:** ASCII art title ("CATACOMBS"), New Game / Settings / Quit buttons
+- **CharacterCreationScreen:** Name input, point-buy stat allocation (72 points across 6 stats, range 3-18), random roll option
+- **SettingsScreen:** Backend selector (Ollama/OpenRouter), model input with typeahead suggestions (fetches live model lists), API key input, test connection button, test prompt button
+- **LoadingScreen:** Progress bar, status text, elapsed timer, scrolling log of generation steps
+- **GameScreen:** StatsBar (top -- room name, HP bar, AC, equipment, status effects, all 6 stats), PerfMonitor (F3 toggle -- GPU util, VRAM, temp, LLM call timing), NarrativeLog (center -- scrolling narrative), ActionPanel (bottom -- numbered actions), text input (bottom -- number for actions, free text for RP)
+- **GameOverScreen:** Death cause, turn count, restart/quit
+- **InventoryScreen:** Modal with DataTable (item name, type, weight, status), equip/use/drop buttons
+
+Key bindings: F3 (perf monitor), I (inventory), Escape (quit).
+
+## Design Decisions (Settled)
+
+1. LLM never makes game-mechanical decisions. Engine handles all state.
+2. Deterministic RNG via seeded `random.Random`. Same seed = same mechanical game.
+3. Hybrid world generation: LLM builds skeleton at start, details rooms on-the-fly on first visit.
+4. Hand-authored fallback data in `data/` for when LLM is unavailable.
+5. Constrained decoding (Ollama JSON mode / OpenRouter json_object) for all structured LLM output.
+6. Pacing controller prevents chaotic or boring stretches.
+7. Cascade system creates emergent event chains.
+8. Small, focused LLM prompts -- never multi-task a small model.
+9. World structure: Node graph (rooms connected by directional exits).
+10. Combat: Turn-based tactical with initiative, action economy, and d20 mechanics.
+11. Stats: Classic 6 (STR/DEX/CON/INT/WIS/CHA) with D&D-style modifiers.
+12. Player input: Hybrid -- numbered menu for mechanical actions, free text for RP/investigation.
+13. NPC interaction: LLM-generated responses through free text.
+14. Progression: Roguelike (no levels, power comes from items, death = restart).
+15. Genre: Dark fantasy.
+16. LLM backend: Backend-agnostic (Ollama local, OpenRouter cloud), configurable via settings UI.
+17. Terminal UI: Textual (full TUI framework with screens, widgets, CSS theming).
+
+## Open Design Questions (Still Brainstorming)
+
+- Save/load UX: currently engine has save/load methods but no UI to trigger them. How should save slots work?
+- Multi-run progression: roguelike unlocks across runs? Meta-progression?
+- Quest system: how structured should quests be? Flag-based triggers exist but no formal quest tracking.
+- NPC dialogue depth: currently free-text only, no dialogue trees or conversation memory.
+- World connectivity validation: ensuring the skeleton graph is fully connected and navigable.
+- Balancing: item power, enemy difficulty scaling, event severity tuning.
+- Content variety: how many events/items/NPCs does the LLM need to generate to feel non-repetitive?
+
+## Code Style
+
+- Type hints everywhere. Pydantic for all data models.
+- No classes where a function suffices, but use classes for stateful systems (GameEngine, EventEngine, PacingController, CombatManager, Narrator, Seeder).
+- Docstrings on public functions. No boilerplate comments.
+- f-strings, not .format().
+- Prefer composition over inheritance.
+- All schemas in `schemas.py` (single source of truth).
+- `TYPE_CHECKING` imports for circular dependency avoidance (combat.py, events.py reference GameEngine).
