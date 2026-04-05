@@ -1,0 +1,284 @@
+"""World generation — builds dungeons from LLM output at game start and on-the-fly."""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Optional
+
+from narrator import Narrator
+from schemas import (
+    DamageType, DungeonSkeleton, Event, EventConsequence, EventPrerequisites,
+    Exit, GameState, GeneratedEvent, GeneratedItem, GeneratedNPC,
+    GeneratedSecret, Item, ItemType, LootEntry, NPC, Room, RoomDetail,
+    RoomSecret, RoomSkeleton, Stats, WeaponStats, ArmorStats, ConsumableEffect,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _slugify(name: str) -> str:
+    """Convert a name to a snake_case ID."""
+    s = re.sub(r"[^a-z0-9\s]", "", name.lower())
+    return re.sub(r"\s+", "_", s.strip())
+
+
+def _parse_damage_type(s: str | None) -> DamageType:
+    if not s:
+        return DamageType.SLASHING
+    s = s.lower().strip()
+    for dt in DamageType:
+        if dt.value == s:
+            return dt
+    return DamageType.SLASHING
+
+
+class Seeder:
+    """Generates dungeon content using the Narrator's LLM backend."""
+
+    def __init__(self, narrator: Narrator) -> None:
+        self.narrator = narrator
+        self.skeletons: dict[str, RoomSkeleton] = {}
+        self.detailed_rooms: set[str] = set()
+        self._item_counter = 0
+        self._npc_counter = 0
+
+    # ------------------------------------------------------------------
+    # Phase A: Skeleton generation (at game start)
+    # ------------------------------------------------------------------
+
+    def generate_skeleton(
+        self, room_count: int = 14, theme: str = "dark fantasy dungeon"
+    ) -> DungeonSkeleton:
+        """Generate the dungeon room graph. Called once at game start."""
+        skeleton = self.narrator.generate_dungeon_skeleton(room_count, theme)
+
+        # Store skeletons for later detailing
+        for room in skeleton.rooms:
+            self.skeletons[room.id] = room
+
+        return skeleton
+
+    def skeleton_to_rooms(self, skeleton: DungeonSkeleton) -> dict[str, Room]:
+        """Convert a DungeonSkeleton into Room objects for the engine."""
+        rooms: dict[str, Room] = {}
+        for rs in skeleton.rooms:
+            exits = []
+            for conn in rs.connections:
+                exits.append(Exit(
+                    direction=conn.direction,
+                    target_room_id=conn.target_room_id,
+                    locked=rs.has_locked_door and len(exits) == 0,  # lock first exit if flagged
+                    hidden=rs.has_hidden_passage and conn == rs.connections[-1],  # hide last exit
+                ))
+            rooms[rs.id] = Room(
+                id=rs.id,
+                name=rs.name,
+                tags=rs.tags,
+                exits=exits,
+                event_pool_tags=rs.tags,
+                description_prompt=f"A room called {rs.name}. ({', '.join(rs.tags)})",
+            )
+        return rooms
+
+    # ------------------------------------------------------------------
+    # Phase B: On-the-fly room detailing
+    # ------------------------------------------------------------------
+
+    def detail_room(
+        self,
+        room_id: str,
+        game_state: GameState,
+    ) -> tuple[Room, dict[str, Item], dict[str, NPC], list[Event]]:
+        """Flesh out a room with LLM-generated content. Called on first visit."""
+        if room_id in self.detailed_rooms:
+            # Already detailed
+            room = game_state.rooms[room_id]
+            return room, {}, {}, []
+
+        skeleton = self.skeletons.get(room_id)
+        if not skeleton:
+            room = game_state.rooms[room_id]
+            return room, {}, {}, []
+
+        self.detailed_rooms.add(room_id)
+        room = game_state.rooms[room_id]
+
+        try:
+            detail = self.narrator.generate_room_detail(skeleton, game_state)
+        except Exception as e:
+            logger.warning(f"Failed to generate room detail for {room_id}: {e}")
+            return room, {}, {}, []
+
+        # Apply description
+        room.description_prompt = detail.description
+
+        # Convert generated items
+        new_items: dict[str, Item] = {}
+        for gen_item in detail.items:
+            item = self._convert_item(gen_item, room_id)
+            new_items[item.id] = item
+            room.items_on_ground.append(item.id)
+
+        # Convert generated NPC
+        new_npcs: dict[str, NPC] = {}
+        if detail.npc:
+            npc = self._convert_npc(detail.npc, room_id)
+            new_npcs[npc.id] = npc
+            room.npcs.append(npc.id)
+
+        # Convert generated events
+        new_events: list[Event] = []
+        for gen_event in detail.events:
+            event = self._convert_event(gen_event, room_id, room.tags)
+            new_events.append(event)
+
+        # Generate event pool if none came with the detail
+        if not new_events:
+            try:
+                gen_events = self.narrator.generate_event_pool(
+                    room.name, room.tags, count=3
+                )
+                for ge in gen_events:
+                    new_events.append(self._convert_event(ge, room_id, room.tags))
+            except Exception as e:
+                logger.warning(f"Failed to generate events for {room_id}: {e}")
+
+        # Convert generated secrets
+        for gen_secret in detail.secrets:
+            secret = self._convert_secret(gen_secret, room_id, new_items)
+            room.secrets.append(secret)
+
+        return room, new_items, new_npcs, new_events
+
+    # ------------------------------------------------------------------
+    # Conversion helpers
+    # ------------------------------------------------------------------
+
+    def _convert_item(self, gen: GeneratedItem, room_id: str) -> Item:
+        self._item_counter += 1
+        item_id = f"{_slugify(gen.name)}_{self._item_counter}"
+
+        item_type_map = {
+            "weapon": ItemType.WEAPON,
+            "armor": ItemType.ARMOR,
+            "consumable": ItemType.CONSUMABLE,
+            "key": ItemType.KEY,
+            "misc": ItemType.MISC,
+        }
+        item_type = item_type_map.get(gen.item_type.lower(), ItemType.MISC)
+
+        weapon_stats = None
+        armor_stats = None
+        consumable_effect = None
+
+        if item_type == ItemType.WEAPON and gen.damage_dice:
+            weapon_stats = WeaponStats(
+                damage_dice=gen.damage_dice,
+                damage_type=_parse_damage_type(gen.damage_type),
+            )
+
+        if item_type == ItemType.ARMOR and gen.ac_bonus:
+            armor_stats = ArmorStats(ac_bonus=gen.ac_bonus)
+
+        if item_type == ItemType.CONSUMABLE and gen.hp_delta:
+            consumable_effect = ConsumableEffect(hp_delta=gen.hp_delta)
+
+        return Item(
+            id=item_id,
+            name=gen.name,
+            tags=[room_id],
+            item_type=item_type,
+            weight=1.0 if item_type != ItemType.KEY else 0.1,
+            weapon_stats=weapon_stats,
+            armor_stats=armor_stats,
+            consumable_effect=consumable_effect,
+            description_prompt=gen.description,
+        )
+
+    def _convert_npc(self, gen: GeneratedNPC, room_id: str) -> NPC:
+        self._npc_counter += 1
+        npc_id = f"{_slugify(gen.name)}_{self._npc_counter}"
+
+        # Create weapon item if NPC has one
+        equipped_weapon = None
+        if gen.weapon_name and gen.weapon_damage:
+            self._item_counter += 1
+            weapon_id = f"{_slugify(gen.weapon_name)}_{self._item_counter}"
+            equipped_weapon = weapon_id
+
+        # Build loot table
+        loot_table: list[LootEntry] = []
+        if gen.loot_item:
+            loot_table.append(LootEntry(
+                item_id=gen.loot_item,
+                drop_chance=gen.loot_chance,
+            ))
+
+        return NPC(
+            id=npc_id,
+            name=gen.name,
+            tags=[room_id],
+            hostile=gen.hostile,
+            stats=Stats(
+                strength=max(3, min(18, gen.strength)),
+                dexterity=max(3, min(18, gen.dexterity)),
+                constitution=max(3, min(18, gen.constitution)),
+                intelligence=max(3, min(18, gen.intelligence)),
+                wisdom=max(3, min(18, gen.wisdom)),
+                charisma=max(3, min(18, gen.charisma)),
+            ),
+            hp=gen.hp,
+            max_hp=gen.hp,
+            ac=gen.ac,
+            equipped_weapon=equipped_weapon,
+            description_prompt=gen.description,
+        )
+
+    def _convert_event(
+        self, gen: GeneratedEvent, room_id: str, room_tags: list[str]
+    ) -> Event:
+        event_id = f"{_slugify(gen.title)}_{room_id}"
+        tags = gen.tags if gen.tags else list(room_tags)
+
+        return Event(
+            id=event_id,
+            title=gen.title,
+            description_prompt=gen.description,
+            tags=tags,
+            severity=max(1, min(5, gen.severity)),
+            prerequisites=EventPrerequisites(),
+            consequences=EventConsequence(
+                hp_delta=gen.hp_delta,
+                set_flag=gen.set_flag,
+                clear_flag=gen.clear_flag,
+                add_item=gen.add_item,
+            ),
+            weight=max(0.1, min(3.0, gen.weight)),
+            cooldown=max(3, min(15, gen.cooldown)),
+        )
+
+    def _convert_secret(
+        self, gen: GeneratedSecret, room_id: str, available_items: dict[str, Item]
+    ) -> RoomSecret:
+        secret_id = f"{_slugify(gen.trigger_concept[:30])}_{room_id}"
+
+        # For item rewards, create the item if it doesn't exist
+        reward_item_id = None
+        if gen.reward_type == "item" and gen.reward_description:
+            self._item_counter += 1
+            item_id = f"secret_{_slugify(gen.reward_description)}_{self._item_counter}"
+            reward_item_id = item_id
+
+        return RoomSecret(
+            id=secret_id,
+            trigger_concept=gen.trigger_concept,
+            hint=gen.hint,
+            discovery_narration=gen.discovery_narration,
+            reward_type=gen.reward_type,
+            reward_item_id=reward_item_id,
+            reward_flag=gen.reward_description if gen.reward_type == "flag" else None,
+            reward_hp=gen.reward_hp if gen.reward_type == "heal" else 0,
+            stat_check=gen.stat_check,
+            stat_dc=gen.stat_dc,
+        )
