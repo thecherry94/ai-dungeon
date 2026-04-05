@@ -1,0 +1,11 @@
+The player has died. Write a memorable death narration. 2-4 sentences. Make it land.
+
+Cause of death: {cause}
+Final room: {room_name}
+Turns survived: {turns}
+Player name: {player_name}
+
+Player state at death:
+{player_context}
+
+This is the most important narration in the game. Make it poetic, grim, and final. No humor here — this is an ending. Reference what killed them and the place where they fell.

@@ -1,0 +1,16 @@
+Describe this room as the player enters it. 2-3 sentences.
+
+Room: {room_name}
+Description seed: {description}
+Room tags: {tags}
+First visit: {first_visit}
+Items visible: {items}
+NPCs present: {npcs}
+Exits: {exits}
+
+Player state:
+{player_context}
+
+Creative angle: {variety_seed}
+
+{anti_repeat_block}

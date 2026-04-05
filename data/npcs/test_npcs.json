@@ -1,0 +1,66 @@
+[
+  {
+    "id": "rat_swarm",
+    "name": "Rat Swarm",
+    "tags": ["vermin", "dungeon", "dark"],
+    "hostile": true,
+    "stats": {
+      "strength": 6,
+      "dexterity": 14,
+      "constitution": 8,
+      "intelligence": 3,
+      "wisdom": 10,
+      "charisma": 3
+    },
+    "hp": 12,
+    "max_hp": 12,
+    "ac": 11,
+    "equipped_weapon": null,
+    "loot_table": [
+      {"item_id": "bone_talisman", "drop_chance": 0.3}
+    ],
+    "description_prompt": "A writhing mass of emaciated rats, their eyes gleaming with unnatural hunger. They move as one, a carpet of teeth and claws."
+  },
+  {
+    "id": "skeletal_guardian",
+    "name": "Skeletal Guardian",
+    "tags": ["undead", "dungeon", "dark", "unholy"],
+    "hostile": true,
+    "stats": {
+      "strength": 14,
+      "dexterity": 10,
+      "constitution": 12,
+      "intelligence": 6,
+      "wisdom": 8,
+      "charisma": 5
+    },
+    "hp": 25,
+    "max_hp": 25,
+    "ac": 14,
+    "equipped_weapon": "iron_longsword",
+    "loot_table": [
+      {"item_id": "healing_potion", "drop_chance": 0.5},
+      {"item_id": "bone_talisman", "drop_chance": 0.8}
+    ],
+    "description_prompt": "An animated skeleton clad in rusted chain mail, gripping a notched sword. Pale fire burns in its empty eye sockets."
+  },
+  {
+    "id": "old_hermit",
+    "name": "Old Hermit",
+    "tags": ["human", "friendly"],
+    "hostile": false,
+    "dialogue_pool_id": "hermit_dialogue",
+    "stats": {
+      "strength": 8,
+      "dexterity": 10,
+      "constitution": 10,
+      "intelligence": 14,
+      "wisdom": 16,
+      "charisma": 12
+    },
+    "hp": 15,
+    "max_hp": 15,
+    "ac": 10,
+    "description_prompt": "A gaunt old man in tattered robes, his eyes sharp despite his frail appearance. He mutters to himself constantly."
+  }
+]

@@ -1,0 +1,88 @@
+[
+  {
+    "id": "rusty_dagger",
+    "name": "Rusty Dagger",
+    "tags": ["weapon", "starter"],
+    "item_type": "weapon",
+    "weight": 1.0,
+    "weapon_stats": {
+      "damage_dice": "1d4",
+      "damage_bonus": 0,
+      "attack_bonus": 0,
+      "damage_type": "piercing",
+      "two_handed": false
+    },
+    "description_prompt": "A pitted dagger with a leather-wrapped hilt. The blade has seen better days."
+  },
+  {
+    "id": "iron_longsword",
+    "name": "Iron Longsword",
+    "tags": ["weapon", "dungeon"],
+    "item_type": "weapon",
+    "weight": 3.0,
+    "weapon_stats": {
+      "damage_dice": "1d8",
+      "damage_bonus": 1,
+      "attack_bonus": 1,
+      "damage_type": "slashing",
+      "two_handed": false
+    },
+    "description_prompt": "A serviceable longsword of dark iron. Nicks line the blade but the edge holds true."
+  },
+  {
+    "id": "leather_armor",
+    "name": "Leather Armor",
+    "tags": ["armor", "dungeon"],
+    "item_type": "armor",
+    "weight": 5.0,
+    "armor_stats": {
+      "ac_bonus": 2,
+      "stealth_disadvantage": false
+    },
+    "description_prompt": "Hardened leather armor, cracked but still protective. Smells faintly of old sweat."
+  },
+  {
+    "id": "healing_potion",
+    "name": "Healing Potion",
+    "tags": ["consumable", "healing"],
+    "item_type": "consumable",
+    "weight": 0.5,
+    "consumable_effect": {
+      "hp_delta": 15,
+      "cure_status": null,
+      "apply_status": null,
+      "stat_buff": null
+    },
+    "description_prompt": "A vial of crimson liquid that glows faintly. Warmth radiates through the glass."
+  },
+  {
+    "id": "antidote_vial",
+    "name": "Antidote Vial",
+    "tags": ["consumable", "cure"],
+    "item_type": "consumable",
+    "weight": 0.3,
+    "consumable_effect": {
+      "hp_delta": 0,
+      "cure_status": "poisoned",
+      "apply_status": null,
+      "stat_buff": null
+    },
+    "description_prompt": "A pale green liquid in a stoppered vial. It smells of bitter herbs."
+  },
+  {
+    "id": "rusty_key",
+    "name": "Rusty Key",
+    "tags": ["key"],
+    "item_type": "key",
+    "weight": 0.1,
+    "description_prompt": "A heavy iron key, orange with rust. A faded crest is stamped into the bow."
+  },
+  {
+    "id": "bone_talisman",
+    "name": "Bone Talisman",
+    "tags": ["misc", "unholy"],
+    "item_type": "misc",
+    "weight": 0.2,
+    "description_prompt": "A finger bone strung on a leather cord. It feels unnaturally cold to the touch."
+  }
+]

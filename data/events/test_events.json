@@ -1,0 +1,89 @@
+[
+  {
+    "id": "ceiling_crumble",
+    "title": "Crumbling Ceiling",
+    "description_prompt": "Loose stones rain down from above as the ancient ceiling gives way",
+    "tags": ["dungeon", "stone"],
+    "severity": 2,
+    "prerequisites": {"required_flags": [], "forbidden_flags": []},
+    "consequences": {"hp_delta": -8},
+    "inject_events": [],
+    "weight": 1.0,
+    "cooldown": 5
+  },
+  {
+    "id": "poison_trap",
+    "title": "Poison Dart Trap",
+    "description_prompt": "A hidden pressure plate triggers a volley of poison-tipped darts from the walls",
+    "tags": ["dungeon", "dark"],
+    "severity": 3,
+    "prerequisites": {"required_flags": [], "forbidden_flags": ["trap_aware"]},
+    "consequences": {
+      "hp_delta": -5,
+      "set_flag": "poisoned"
+    },
+    "inject_events": [
+      {"event_id": "poison_worsens", "delay_turns": 3, "weight_boost": 3.0}
+    ],
+    "weight": 0.8,
+    "cooldown": 8
+  },
+  {
+    "id": "poison_worsens",
+    "title": "Poison Spreads",
+    "description_prompt": "The poison coursing through your veins intensifies, sapping your strength",
+    "tags": ["dungeon", "dark"],
+    "severity": 3,
+    "prerequisites": {"required_flags": ["poisoned"], "forbidden_flags": []},
+    "consequences": {"hp_delta": -10},
+    "inject_events": [],
+    "weight": 0.5,
+    "cooldown": 5
+  },
+  {
+    "id": "find_supplies",
+    "title": "Hidden Cache",
+    "description_prompt": "Behind a loose stone in the wall, you discover a small cache of supplies",
+    "tags": ["dungeon", "stone"],
+    "severity": 1,
+    "prerequisites": {"required_flags": [], "forbidden_flags": []},
+    "consequences": {
+      "hp_delta": 5,
+      "add_item": "healing_potion"
+    },
+    "inject_events": [],
+    "weight": 0.6,
+    "cooldown": 10
+  },
+  {
+    "id": "whispers_in_dark",
+    "title": "Whispers in the Dark",
+    "description_prompt": "Unintelligible whispers echo from nowhere, seeping into your thoughts",
+    "tags": ["dungeon", "dark", "unholy"],
+    "severity": 2,
+    "prerequisites": {"required_flags": [], "forbidden_flags": []},
+    "consequences": {
+      "set_flag": "unnerved"
+    },
+    "inject_events": [
+      {"event_id": "shadow_manifestation", "delay_turns": 4, "weight_boost": 2.5}
+    ],
+    "weight": 1.0,
+    "cooldown": 6
+  },
+  {
+    "id": "shadow_manifestation",
+    "title": "Shadow Manifestation",
+    "description_prompt": "The shadows coalesce into a writhing form that lunges at you",
+    "tags": ["dungeon", "dark", "unholy"],
+    "severity": 4,
+    "prerequisites": {"required_flags": ["unnerved"], "forbidden_flags": []},
+    "consequences": {
+      "hp_delta": -15,
+      "clear_flag": "unnerved"
+    },
+    "inject_events": [],
+    "weight": 0.4,
+    "cooldown": 10
+  }
+]

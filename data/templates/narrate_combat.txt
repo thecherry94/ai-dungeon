@@ -1,0 +1,6 @@
+ONE sentence only. Maximum 15 words. Visceral, punchy.
+
+{attacker_name} {hit_or_miss} {defender_name}. Damage: {damage} {damage_type}. Killed: {killed}.
+Weapon: {weapon}. Round {round_number}.
+
+Creative angle: {variety_seed}

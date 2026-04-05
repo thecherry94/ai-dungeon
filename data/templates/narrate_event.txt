@@ -1,0 +1,14 @@
+Narrate this event in 2-3 sentences. Match intensity to severity.
+
+Event: {event_title}
+Description seed: {description}
+Severity: {severity}/5
+Consequences: {consequences}
+Room: {room_name}
+
+Player state:
+{player_context}
+
+Creative angle: {variety_seed}
+
+{anti_repeat_block}

@@ -1,0 +1,22 @@
+Generate a dark fantasy dungeon layout with {room_count} rooms.
+
+Theme: {theme}
+
+Create a connected graph of rooms. Each room needs:
+- A unique, evocative name (2-4 words)
+- 2-4 thematic tags
+- Connections to other rooms (direction + target room id)
+- Whether it has a hostile NPC (30-40% of rooms)
+- Whether it has items to find (40-50% of rooms)
+- Whether it has a locked door requiring a key (1-2 rooms max)
+- Whether it has a hidden passage (1-2 rooms max)
+
+Rules:
+- Room IDs must be snake_case versions of the name
+- All connections must be bidirectional (if A connects north to B, B must connect south to A)
+- The dungeon should have a clear progression from an entrance to a dangerous final area
+- Use compass directions: north, south, east, west
+- Include environmental variety: mix cramped tunnels, open chambers, flooded areas, collapsed sections
+- The start room should feel like an entrance — relatively safe
+- The deeper rooms should feel more dangerous and oppressive
+- Include 1-2 rooms that feel like "rest areas" — shrines, abandoned camps, natural springs

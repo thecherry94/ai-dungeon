@@ -1,0 +1,21 @@
+Generate {count} random events for a dark fantasy dungeon room.
+
+Room tags: {room_tags}
+Room name: {room_name}
+
+Each event needs:
+- A short title (2-4 words)
+- A one-sentence description prompt (what happens, for the narrator to expand on)
+- Tags that match the room (reuse room tags + add event-specific ones)
+- Severity 1-5 (1=minor flavor, 3=significant, 5=potentially lethal)
+- Consequences: hp_delta (negative for damage, positive for healing), optional flag to set/clear, optional item to gain/lose
+- Cooldown in turns before it can fire again (3-10)
+- Weight (0.5-2.0, higher = more likely to fire)
+
+Mix of:
+- Environmental hazards (traps, collapses, gas)
+- Atmospheric events (sounds, visions, omens)
+- Discoveries (hidden caches, lore, shortcuts)
+- Dangers (ambushes, curses, poison)
+
+Make them specific to this room. A flooded crypt should have drowning hazards, not forest ambushes. Severity 4-5 events should be rare (weight < 0.5).

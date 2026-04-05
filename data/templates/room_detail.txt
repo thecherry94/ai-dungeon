@@ -1,0 +1,21 @@
+Flesh out this dungeon room with details.
+
+Room: {room_name}
+Tags: {room_tags}
+Connected to: {connections}
+Has hostile NPC: {has_npc}
+Has items: {has_items}
+
+Generate:
+1. A vivid description of the room (2-3 sentences, dark fantasy tone, sensory detail)
+2. If has items: 1-2 items that make sense for this location. Each item needs a name, type (weapon/armor/consumable/key/misc), and brief description. Weapons need damage dice and type. Armor needs AC bonus. Consumables need an effect (healing, curing poison, etc).
+3. If has NPC: one creature or character that fits the room's theme. Hostile NPCs need combat stats (STR/DEX/CON/INT/WIS/CHA between 6-16, HP between 8-30, AC between 10-16). Include a loot table with 1-2 items and drop chances.
+4. 1-2 secrets hidden in the room. Each secret is something the player can discover by investigating the environment. Each needs:
+   - trigger_concept: what the player needs to examine/investigate (e.g. "the cracks in the eastern wall", "the altar's warm surface")
+   - hint: a subtle environmental detail the DM can mention (e.g. "The moss grows thicker near the eastern wall.")
+   - discovery_narration: what happens when the player finds it (1 sentence)
+   - reward_type: one of "item", "heal", "flag", "lore"
+   - reward_description: item name (for item rewards) or flag name (for flag rewards)
+   - reward_hp: HP to restore (for heal rewards, 5-15)
+
+Secrets should be tied to specific environmental details in the room description. The hint should be subtle — a detail, not a direction. Make secrets feel like real discoveries, not checkboxes.

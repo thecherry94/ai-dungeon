@@ -1,0 +1,72 @@
+[
+  {
+    "id": "entrance_hall",
+    "name": "Entrance Hall",
+    "tags": ["dungeon", "stone", "dark"],
+    "exits": [
+      {"direction": "north", "target_room_id": "dark_corridor"},
+      {"direction": "east", "target_room_id": "armory", "locked": true, "key_item_id": "rusty_key"}
+    ],
+    "event_pool_tags": ["dungeon", "stone"],
+    "items_on_ground": ["rusty_key"],
+    "description_prompt": "A crumbling stone hall lit by guttering torches. Dust motes drift through stale air. The walls bear faded murals of forgotten kings."
+  },
+  {
+    "id": "dark_corridor",
+    "name": "Dark Corridor",
+    "tags": ["dungeon", "dark", "narrow"],
+    "exits": [
+      {"direction": "south", "target_room_id": "entrance_hall"},
+      {"direction": "north", "target_room_id": "shrine"},
+      {"direction": "west", "target_room_id": "collapsed_tunnel", "hidden": true}
+    ],
+    "event_pool_tags": ["dungeon", "dark"],
+    "npcs": ["rat_swarm"],
+    "description_prompt": "A narrow passage swallowed by shadow. Water drips somewhere ahead, echoing off unseen walls. The stone underfoot is slick with moisture."
+  },
+  {
+    "id": "armory",
+    "name": "Old Armory",
+    "tags": ["dungeon", "stone", "armory"],
+    "exits": [
+      {"direction": "west", "target_room_id": "entrance_hall"}
+    ],
+    "event_pool_tags": ["dungeon", "stone"],
+    "items_on_ground": ["iron_longsword", "leather_armor"],
+    "description_prompt": "Racks of rusted weapons line the walls. Most are beyond saving, but a few pieces remain serviceable. A moth-eaten banner hangs from the ceiling."
+  },
+  {
+    "id": "shrine",
+    "name": "Defiled Shrine",
+    "tags": ["dungeon", "dark", "unholy"],
+    "exits": [
+      {"direction": "south", "target_room_id": "dark_corridor"},
+      {"direction": "east", "target_room_id": "crypt"}
+    ],
+    "event_pool_tags": ["dungeon", "dark", "unholy"],
+    "npcs": ["skeletal_guardian"],
+    "items_on_ground": ["healing_potion"],
+    "description_prompt": "An altar of black stone dominates this chamber. Dark stains streak its surface. The air is thick with the smell of old incense and something fouler beneath it."
+  },
+  {
+    "id": "crypt",
+    "name": "Ancient Crypt",
+    "tags": ["dungeon", "dark", "undead", "final"],
+    "exits": [
+      {"direction": "west", "target_room_id": "shrine"}
+    ],
+    "event_pool_tags": ["dungeon", "dark", "undead"],
+    "description_prompt": "Row upon row of stone sarcophagi fill this vast chamber. The silence is absolute and oppressive. Something watches from the darkness between the tombs."
+  },
+  {
+    "id": "collapsed_tunnel",
+    "name": "Collapsed Tunnel",
+    "tags": ["dungeon", "dark", "rubble"],
+    "exits": [
+      {"direction": "east", "target_room_id": "dark_corridor"}
+    ],
+    "event_pool_tags": ["dungeon"],
+    "items_on_ground": ["antidote_vial"],
+    "description_prompt": "Half the ceiling has caved in here, creating a maze of fallen stone. Through gaps in the rubble, you glimpse something glinting."
+  }
+]
