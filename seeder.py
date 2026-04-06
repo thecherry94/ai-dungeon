@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Optional
+from typing import Callable, Optional
 
 from narrator import Narrator
 from schemas import (
@@ -13,8 +13,13 @@ from schemas import (
     GeneratedSecret, Item, ItemType, LootEntry, NPC, Room, RoomDetail,
     RoomSecret, RoomSkeleton, Stats, WeaponStats, ArmorStats, ConsumableEffect,
 )
+from world_validator import (
+    ConnectivityError, deduplicate_exits, repair_bidirectional, validate_skeleton,
+)
 
 logger = logging.getLogger(__name__)
+
+MAX_VALIDATION_ATTEMPTS = 2
 
 
 def _slugify(name: str) -> str:
@@ -42,34 +47,108 @@ class Seeder:
         self.detailed_rooms: set[str] = set()
         self._item_counter = 0
         self._npc_counter = 0
+        # Maps room_id -> number of connections the LLM ORIGINALLY produced,
+        # before deduplication and bidirectional repair. Used by
+        # skeleton_to_rooms to pick lock/hide targets from the LLM's intended
+        # last/first exit, not from a freshly injected reverse edge.
+        self._original_connection_counts: dict[str, int] = {}
 
     # ------------------------------------------------------------------
     # Phase A: Skeleton generation (at game start)
     # ------------------------------------------------------------------
 
     def generate_skeleton(
-        self, room_count: int = 14, theme: str = "dark fantasy dungeon"
+        self,
+        room_count: int = 14,
+        theme: str = "dark fantasy dungeon",
+        on_status: Optional[Callable[[str], None]] = None,
     ) -> DungeonSkeleton:
-        """Generate the dungeon room graph. Called once at game start."""
-        skeleton = self.narrator.generate_dungeon_skeleton(room_count, theme)
+        """Generate the dungeon room graph. Validates connectivity and retries on failure.
 
-        # Store skeletons for later detailing
-        for room in skeleton.rooms:
-            self.skeletons[room.id] = room
+        On failure after `MAX_VALIDATION_ATTEMPTS` retries, raises RuntimeError.
+        The caller (`ui/app.py:_generate_world`) catches this and falls back to
+        the hand-authored test dungeon, so the user always gets a playable game.
 
-        return skeleton
+        `on_status` is an optional callback to update the loading screen during
+        retries — if omitted, retries are silent (logged only).
+        """
+        last_error: Optional[ConnectivityError] = None
+        for attempt in range(MAX_VALIDATION_ATTEMPTS):
+            feedback = ""
+            if attempt > 0:
+                feedback = (
+                    "\n\nIMPORTANT: Your previous attempt produced a broken graph. "
+                    "Every connection from A to B MUST have a matching reverse "
+                    "connection from B to A in the opposite direction. "
+                    "Re-check every room before responding."
+                )
+                if on_status:
+                    on_status(
+                        f"Skeleton failed validation, retrying "
+                        f"({attempt + 1}/{MAX_VALIDATION_ATTEMPTS})..."
+                    )
+
+            skeleton = self.narrator.generate_dungeon_skeleton(
+                room_count, theme, feedback=feedback
+            )
+
+            # Snapshot original connection counts BEFORE any mutation so
+            # skeleton_to_rooms picks lock/hide targets from the LLM's original
+            # list, not from the post-repair list (which would shift indices).
+            self._original_connection_counts = {
+                r.id: len(r.connections) for r in skeleton.rooms
+            }
+
+            removed = deduplicate_exits(skeleton)
+            if removed:
+                logger.info(f"Dropped {removed} duplicate-direction exits")
+            repairs = repair_bidirectional(skeleton)
+            if repairs:
+                logger.info(f"Auto-repaired {repairs} missing reverse edges")
+
+            try:
+                validate_skeleton(skeleton)
+            except ConnectivityError as e:
+                logger.warning(
+                    f"Skeleton attempt {attempt + 1}/{MAX_VALIDATION_ATTEMPTS} "
+                    f"failed validation: {e}"
+                )
+                last_error = e
+                continue
+
+            # Success — store for Phase B
+            for room in skeleton.rooms:
+                self.skeletons[room.id] = room
+            return skeleton
+
+        raise RuntimeError(
+            f"Skeleton failed connectivity validation after "
+            f"{MAX_VALIDATION_ATTEMPTS} attempts: {last_error}"
+        )
 
     def skeleton_to_rooms(self, skeleton: DungeonSkeleton) -> dict[str, Room]:
-        """Convert a DungeonSkeleton into Room objects for the engine."""
+        """Convert a DungeonSkeleton into Room objects for the engine.
+
+        Lock/hide selection uses the LLM's ORIGINAL connection count
+        (snapshotted by `generate_skeleton` before repair) so that injected
+        reverse edges don't shift which exit ends up locked or hidden.
+        Falls back to the current length if no snapshot exists (e.g., when
+        called outside the seeder's normal flow).
+        """
         rooms: dict[str, Room] = {}
         for rs in skeleton.rooms:
+            original_count = self._original_connection_counts.get(
+                rs.id, len(rs.connections)
+            )
+            original_last_idx = max(0, original_count - 1)
+
             exits = []
-            for conn in rs.connections:
+            for i, conn in enumerate(rs.connections):
                 exits.append(Exit(
                     direction=conn.direction,
                     target_room_id=conn.target_room_id,
-                    locked=rs.has_locked_door and len(exits) == 0,  # lock first exit if flagged
-                    hidden=rs.has_hidden_passage and conn == rs.connections[-1],  # hide last exit
+                    locked=rs.has_locked_door and i == 0,
+                    hidden=rs.has_hidden_passage and i == original_last_idx,
                 ))
             rooms[rs.id] = Room(
                 id=rs.id,

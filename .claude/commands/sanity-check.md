@@ -8,7 +8,7 @@ Run a full sanity check on the Catacombs codebase without launching the TUI. Thi
 
 1. **Import check** — verify every module loads without errors:
    ```bash
-   python -c "import schemas, engine, combat, events, narrator, seeder, llm_backend, world; from ui.app import GameApp; from ui.screens import TitleScreen, GameScreen, SaveLoadScreen, InventoryScreen, SettingsScreen; print('all imports OK')"
+   python -c "import schemas, engine, combat, events, narrator, seeder, llm_backend, world, world_validator; from ui.app import GameApp; from ui.screens import TitleScreen, GameScreen, SaveLoadScreen, InventoryScreen, SettingsScreen; print('all imports OK')"
    ```
 
 2. **Schema round-trip** — build a minimal game state, save it, load it, verify fields survive:
@@ -47,4 +47,10 @@ Run a full sanity check on the Catacombs codebase without launching the TUI. Thi
    ls data/templates/*.txt data/templates/*.md
    ```
 
-5. Report any failures with the exact error and suggest a fix.
+5. **Pytest suite** — run the full project test suite (fast tests only; `slow`-marked tests require Ollama and are skipped by default):
+   ```bash
+   python -m pytest tests/ -q
+   ```
+   Expected: all green. Pytest exits non-zero on any failure. Add `-m slow` to run the LLM-dependent tests on demand.
+
+6. Report any failures with the exact error and suggest a fix.

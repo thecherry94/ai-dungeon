@@ -219,13 +219,23 @@ class Narrator:
     # ------------------------------------------------------------------
 
     def generate_dungeon_skeleton(
-        self, room_count: int = 14, theme: str = "dark fantasy dungeon"
+        self,
+        room_count: int = 14,
+        theme: str = "dark fantasy dungeon",
+        feedback: str = "",
     ) -> DungeonSkeleton:
+        """Ask the LLM for a dungeon skeleton.
+
+        `feedback` is appended to the prompt — used by Seeder to inject
+        a stronger bidirectionality reminder on retry attempts.
+        """
         prompt = self._fill_template(
             "dungeon_skeleton",
             room_count=room_count,
             theme=theme,
         )
+        if feedback:
+            prompt = prompt + feedback
         schema = DungeonSkeleton.model_json_schema()
         data = self._call_json(prompt, schema)
 
@@ -233,7 +243,8 @@ class Narrator:
         data = self._normalize_skeleton(data)
         skeleton = DungeonSkeleton.model_validate(data)
 
-        # Validate bidirectional connections
+        # Filter dead-link targets (Seeder's connectivity validator assumes
+        # all target IDs are real)
         room_ids = {r.id for r in skeleton.rooms}
         for room in skeleton.rooms:
             room.connections = [c for c in room.connections if c.target_room_id in room_ids]

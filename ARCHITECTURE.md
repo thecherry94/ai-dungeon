@@ -160,12 +160,15 @@ flowchart LR
     narrator.py --> llm_backend.py
     seeder.py --> narrator.py
     seeder.py --> schemas.py
+    seeder.py --> world_validator.py
+    world_validator.py --> schemas.py
 
     style main.py fill:#c4a44a,stroke:#333,color:#000
     style schemas.py fill:#4a9,stroke:#333,color:#000
     style llm_backend.py fill:#66a,stroke:#333,color:#000
     style narrator.py fill:#66a,stroke:#333,color:#000
     style seeder.py fill:#66a,stroke:#333,color:#000
+    style world_validator.py fill:#66a,stroke:#333,color:#000
 ```
 
 ## Data Model Hierarchy
@@ -427,8 +430,15 @@ flowchart LR
 flowchart LR
     subgraph Phase1["Phase 1: Seeding (at game start + on-the-fly)"]
         direction TB
-        S1[Seeder.generate_skeleton] --> V1[Validate DungeonSkeleton]
-        V1 --> ROOMS[Convert to Room objects]
+        S1[Seeder.generate_skeleton] --> PYD[Pydantic validate DungeonSkeleton]
+        PYD --> SNAP[Snapshot original connection counts]
+        SNAP --> DEDUP[deduplicate_exits]
+        DEDUP --> REPAIR[repair_bidirectional]
+        REPAIR --> VALID{validate_skeleton}
+        VALID -->|fail, attempt < 2| RETRY[Retry LLM with stronger feedback]
+        RETRY --> PYD
+        VALID -->|fail, exhausted| FALL[Fallback to test dungeon]
+        VALID -->|pass| ROOMS[skeleton_to_rooms]
         ROOMS --> S2[Seeder.detail_room — on first visit]
         S2 --> V2[Validate RoomDetail]
         V2 --> MERGE[Merge items, NPCs, events, secrets into GameState]
@@ -456,7 +466,13 @@ The seeder uses a **hybrid approach** — a dungeon skeleton is generated at gam
 **At game start (`Seeder.generate_skeleton`):**
 - LLM generates a `DungeonSkeleton`: 14 rooms with names, tags, connections, and flags for NPC/item/locked door/hidden passage presence.
 - The skeleton is validated against the `DungeonSkeleton` Pydantic schema. JSON normalization handles quirks from different models (numeric IDs, dict-style connections, missing fields).
-- Skeleton rooms are converted to basic `Room` objects with exits but no content.
+- **Connectivity validation pass** (implemented in `world_validator.py`) runs against the parsed skeleton:
+  1. Original connection counts per room are snapshotted into `Seeder._original_connection_counts` so subsequent mutations don't shift lock/hide indices.
+  2. `deduplicate_exits` drops same-direction multi-exits (the engine silently picks the first matching direction, so any second exit in the same direction is unreachable).
+  3. `repair_bidirectional` injects missing reverse edges for cardinal forward edges (n/s, e/w, up/down, diagonals). Non-cardinal directions are left as intentional one-ways. Skips an injection if it would create a duplicate-direction conflict.
+  4. `validate_skeleton` runs BFS from `start_room_id` to confirm full reachability, then pair-matches every cardinal edge for bidirectionality.
+- On `ConnectivityError`, the seeder retries the LLM call once (`MAX_VALIDATION_ATTEMPTS = 2`) with a feedback string appended to the prompt reminding the LLM to make connections bidirectional. If both attempts fail, raises `RuntimeError` and `ui/app.py:_generate_world` falls back to the hand-authored test dungeon. The loading screen receives status updates throughout via the `on_status` callback.
+- Skeleton rooms are converted to basic `Room` objects with exits but no content. `skeleton_to_rooms` uses the snapshotted original connection counts to pick lock/hide targets — the locked exit is the LLM's first original exit, the hidden exit is the LLM's last original exit, regardless of how many reverse edges were injected during repair.
 - The starting room is detailed immediately so the player has something to see.
 
 **On first room visit (`Seeder.detail_room`):**
@@ -465,7 +481,9 @@ The seeder uses a **hybrid approach** — a dungeon skeleton is generated at gam
 - If no events come with the room detail, a separate `generate_event_pool` call creates 3 events tagged to the room.
 - All new content is merged into the live `GameState`.
 
-**Graceful degradation:** if the LLM is unavailable or generation fails at any point, the game falls back to the hand-authored test dungeon in `data/rooms/`, `data/items/`, `data/npcs/`, `data/events/`.
+**Graceful degradation:** if the LLM is unavailable, generation fails, or the connectivity validator exhausts its retries, the game falls back to the hand-authored test dungeon in `data/rooms/`, `data/items/`, `data/npcs/`, `data/events/`.
+
+**Tests:** `test_world_validator.py` at project root provides 15 standalone unit cases covering valid graphs, orphans, islands, duplicate exits, self-loops, asymmetric pairs, the lock/hide ordering fix, and a regression check that reverse-validates the hand-authored fallback dungeon. Wired into the `sanity-check` skill.
 
 ### Phase 2: Runtime Narration
 
@@ -871,7 +889,9 @@ ai-dungeon/
 ├── events.py                # EventEngine + PacingController — event selection, cascades
 ├── world.py                 # WorldManager — load/query rooms, items, NPCs from JSON
 ├── narrator.py              # Narrator — LLM narration, context building, free text + secrets
-├── seeder.py                # Seeder — dungeon skeleton gen + on-the-fly room detailing
+├── seeder.py                # Seeder — dungeon skeleton gen + on-the-fly room detailing; connectivity validation retry loop
+├── world_validator.py       # Topological skeleton validation — dedupe, repair bidirectional, BFS reachability
+├── test_world_validator.py  # Standalone test suite for world_validator (15 cases)
 ├── llm_backend.py           # LLMBackend protocol, OllamaBackend, OpenRouterBackend
 │
 ├── ui/
@@ -931,6 +951,7 @@ ai-dungeon/
 | UI bottom edge clipping | Medium | Input widget and action panel get clipped at the bottom of smaller terminals. Mostly mitigated by current layout but not fully solved. Needs deeper investigation of Textual's layout/docking system. |
 | Character creation manual input | Low | Direct typing into stat value fields was glitchy (values jumping, losing focus). Disabled — code removed, using +/- buttons and Roll Random only. |
 | LLM JSON normalization is fragile | Medium | Different LLM models return structured JSON in wildly different formats. `_normalize_skeleton` in `narrator.py` handles many quirks (numeric IDs, dict-style connections, missing fields, extra keys), but new models may introduce new formats that break parsing. The retry loop helps, but this remains a source of failures during seeding. |
+| Phase A locked doors are functionally walls | Medium | The skeleton generator sets `Exit.locked=True` but does not populate `key_item_id`, so engine.py's unlock check (`exit_.key_item_id and ... in inventory`) is always falsy. Locked doors never open. Needs Phase A → Phase B coordination so room detail places a key in a reachable room and links it back. Tracked as a follow-up to the connectivity validator work. |
 
 ---
 
@@ -993,6 +1014,7 @@ Progressive build order. Each milestone builds on the previous one.
 - [x] **Conversion pipeline** — `GeneratedItem`/`GeneratedNPC`/`GeneratedEvent`/`GeneratedSecret` to full engine schemas
 - [x] **Fallback to static dungeon** — if LLM generation fails, loads hand-authored test data
 - [x] **Loading screen with progress** — shows each room name, generation status, and timing
+- [x] **Connectivity validation** (`world_validator.py`) — dedupe duplicate-direction exits, auto-repair missing reverse edges, BFS reachability + pair-matched bidirectionality, retry-with-feedback loop, lock/hide ordering preserved via original-count snapshot
 
 ### Milestone 5: Polish & Depth (IN PROGRESS)
 > *The game is genuinely good. You'd recommend it to someone.*

@@ -97,7 +97,10 @@ class GameApp(App):
         self.call_from_thread(self._loading_status, f"Connecting to {config.backend} ({config.model})...", 0.05)
         self.call_from_thread(self._loading_status, "Asking the LLM to design a dungeon layout...", 0.1)
         try:
-            skeleton = self.seeder.generate_skeleton(room_count=14)
+            skeleton = self.seeder.generate_skeleton(
+                room_count=14,
+                on_status=lambda msg: self.call_from_thread(self._loading_status, msg, 0.2),
+            )
         except Exception as e:
             self.call_from_thread(self._loading_status, f"LLM generation failed: {e}", 0.3)
             self.call_from_thread(self._loading_status, "Falling back to test dungeon...", 0.4)

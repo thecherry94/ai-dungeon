@@ -29,8 +29,20 @@ Player Input
 **Phase A -- Skeleton (game start, slow)**
 - LLM generates a node graph of ~14 rooms with names, tags, connections, and flags (has_npc, has_items, has_locked_door, has_hidden_passage).
 - Output is structured JSON validated against `DungeonSkeleton` Pydantic schema. Retried on parse failure.
+- After Pydantic parsing, the seeder runs a **connectivity validation pass** (see below) that auto-repairs missing reverse edges and forces an LLM retry on hard graph failures.
 - Skeleton is converted to `Room` objects with exits. Rooms start with placeholder descriptions.
-- A loading screen shows real-time progress as the LLM works.
+- A loading screen shows real-time progress as the LLM works, including retry attempts.
+
+**Connectivity Validation (Phase A post-processing)**
+- Runs in `seeder.generate_skeleton` immediately after `narrator.generate_dungeon_skeleton` returns. Implemented in `world_validator.py`.
+- **Three steps in order:**
+  1. `deduplicate_exits` — drops same-direction multi-exits (the engine's `next((e for e in exits if direction))` silently picks the first, so the rest are unreachable). Keeps the first, drops the rest.
+  2. `repair_bidirectional` — for every cardinal forward edge missing its reverse (n/s, e/w, up/down, diagonals), injects the opposite-direction edge into the target room. Skips non-cardinal directions (intentional one-ways) and skips if the target already has a different exit in that direction (would create a duplicate).
+  3. `validate_skeleton` — BFS from `start_room_id` to confirm all rooms are reachable; pair-matched bidirectionality check on every cardinal edge.
+- **Retry loop:** up to `MAX_VALIDATION_ATTEMPTS = 2` LLM calls. On the second attempt, the seeder appends a feedback string to the prompt reminding the LLM to make every connection bidirectional. If both attempts fail, raises `RuntimeError` and `ui/app.py:_generate_world` falls back to the hand-authored test dungeon.
+- **Lock/hide ordering fix:** `seeder.skeleton_to_rooms` previously locked the first exit and hid the last exit by positional index. Auto-repair injecting reverse edges would shift these indices and silently mis-target locks/hides. Fixed by snapshotting the LLM's original `connections` length per room (in `_original_connection_counts`) BEFORE repair runs, and using that snapshot to pick the lock/hide target.
+- **Out of scope** (deferred follow-ups): Phase A skeletons currently generate `locked=True` exits with `key_item_id=None`, which the engine treats as permanently sealed. A separate "key reachability" pass would need to coordinate with Phase B's per-room key placement.
+- **Tests:** `test_world_validator.py` at project root — 15 standalone cases covering valid graphs, orphans, islands, duplicate exits, self-loops, asymmetric pairs, and the lock/hide ordering fix. Also reverse-validates the hand-authored fallback dungeon as a regression check. Wired into the `sanity-check` skill.
 
 **Phase B -- Room Detail (on-the-fly, per room)**
 - When the player first enters a room, the LLM generates `RoomDetail`: description, items, NPC, events, and secrets.
@@ -139,7 +151,9 @@ ai-dungeon/
 ├── events.py            # EventEngine + PacingController -- event selection, cascades, tension
 ├── world.py             # WorldManager -- room/NPC/item loading and queries (fallback data)
 ├── narrator.py          # Narrator -- LLM wrapper (generation, narration, DM persona, anti-repetition)
-├── seeder.py            # Seeder -- hybrid world gen (skeleton at start, room detail on-the-fly)
+├── seeder.py            # Seeder -- hybrid world gen (skeleton at start, room detail on-the-fly); validation retry loop
+├── world_validator.py   # Topological validation for skeletons (deduplicate, repair, BFS reachability, pair-matched bidirectionality)
+├── test_world_validator.py  # Standalone test suite for world_validator (15 cases, no pytest dependency)
 ├── llm_backend.py       # LLMBackend protocol + OllamaBackend + OpenRouterBackend
 ├── ui/
 │   ├── app.py           # GameApp -- Textual App, bridges UI to engine + narrator; _init_runtime_services helper
@@ -214,13 +228,14 @@ Key bindings: F3 (perf monitor), I (inventory), **S (save)**, Escape (quit).
 17. Terminal UI: Textual (full TUI framework with screens, widgets, CSS theming).
 18. Save/Load: 3 manual slots. Save in-game via `S` hotkey, load from title screen. Roguelike convention: load is title-screen-only, not mid-game.
 19. Room narration caching: First visit calls LLM and caches result on the Room. Revisits skip the LLM entirely.
+20. World connectivity validation: Phase A skeletons are auto-repaired (missing reverse edges, deduplicated multi-direction exits) and validated for full reachability + bidirectionality. Failed validation retries the LLM call once with stronger feedback, then falls back to the hand-authored test dungeon.
 
 ## Open Design Questions (Still Brainstorming)
 
 - Multi-run progression: roguelike unlocks across runs? Meta-progression?
 - Quest system: how structured should quests be? Flag-based triggers exist but no formal quest tracking.
-- NPC dialogue depth: currently free-text only, no dialogue trees or conversation memory.
-- World connectivity validation: ensuring the skeleton graph is fully connected and navigable.
+- NPC dialogue depth: currently free-text only, no dialogue trees or conversation memory. (Held for a deliberate design pass — disposition, memory, persistence, cascade interaction.)
+- Locked-door key reachability: Phase A creates locked exits with `key_item_id=None` (functionally walls). Needs Phase B coordination so room detail places a key in a reachable room.
 - Balancing: item power, enemy difficulty scaling, event severity tuning.
 - Content variety: how many events/items/NPCs does the LLM need to generate to feel non-repetitive?
 - Auto-save: currently manual only. Should we add optional auto-save on room transitions as a safety net?
