@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional
 from llm_backend import create_backend, LLMBackend
 from schemas import (
     DungeonSkeleton, GameState, GeneratedEvent, GeneratedItem,
-    GeneratedNPC, NarratorConfig, PlayerState, RoomDetail, RoomSkeleton,
+    GeneratedNPC, NarratorConfig, NPC, PlayerState, RoomDetail, RoomSkeleton,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,8 +115,19 @@ class Narrator:
                 continue
         raise RuntimeError(f"LLM JSON call failed after {self.config.max_retries} retries")
 
-    def _call_text(self, prompt: str, system: str | None = None, max_tokens: int = 200) -> str:
-        """Call LLM for free-text narration. Returns fallback on failure."""
+    def _call_text(
+        self,
+        prompt: str,
+        system: str | None = None,
+        max_tokens: int = 200,
+        add_to_history: bool = True,
+    ) -> str:
+        """Call LLM for free-text narration. Returns fallback on failure.
+
+        `add_to_history=False` skips appending to `self.history` (the global
+        anti-repetition deque). Use it for NPC dialogue lines so they don't
+        get fed back to room/event narration as "phrasing to avoid".
+        """
         if not self.available:
             return ""
 
@@ -136,7 +147,8 @@ class Narrator:
             elapsed = (time.monotonic() - t0) * 1000
             if self.on_llm_call:
                 self.on_llm_call(elapsed)
-            self.history.append(text)
+            if add_to_history:
+                self.history.append(text)
             return text
         except Exception as e:
             logger.warning(f"Narration call failed: {e}")
@@ -563,6 +575,122 @@ class Narrator:
             result = re.sub(r"\s*\[SECRET:\S+\]", "", result).strip()
 
         return result, discovered_id
+
+    # ------------------------------------------------------------------
+    # NPC dialogue (respond as a specific NPC, drawing on the wiki)
+    # ------------------------------------------------------------------
+
+    def respond_as_npc(
+        self,
+        npc: NPC,
+        player_text: str,
+        candidate_facts: list[dict],
+        told_summary: list[str],
+        disposition_word: str,
+    ) -> tuple[str, list[str]]:
+        """One LLM call: select relevant facts AND voice them as the NPC.
+
+        Pattern C from the design: rather than separate "select" and "voice"
+        calls, the model sees the pre-filtered candidate set and is told to
+        use only the ones that actually answer the question, then speak in
+        first person as `npc`. The `USED:` tail records which facts were
+        cited so the engine can mark them told/discovered.
+
+        Returns (npc_response_text, used_fact_ids). On LLM unavailable or
+        no candidates, returns a hand-authored canned response and an empty
+        used list — the player still sees something in-character.
+
+        Critical: this method passes its own `system=` prompt instead of
+        relying on `self.persona` (the DM persona file), which would force
+        the LLM into "second person, present tense" framing — wrong for
+        first-person NPC speech. It also passes `add_to_history=False` so
+        dialogue lines don't pollute the room-narration anti-repeat history.
+        """
+        # Hand-authored fallback for the no-candidates case AND the LLM-unavailable case
+        canned_shrugs = {
+            "wary":     f"{npc.name} watches you in silence.",
+            "neutral":  f"{npc.name} considers your words but says nothing useful.",
+            "friendly": f"{npc.name} starts to speak, then shakes their head. \"I don't know.\"",
+        }
+        fallback = canned_shrugs.get(disposition_word, canned_shrugs["neutral"])
+
+        if not self.available:
+            return fallback, []
+
+        if not candidate_facts:
+            return fallback, []
+
+        voice_line = npc.voice or npc.description_prompt or "an NPC in a dark fantasy dungeon"
+        fact_block = "\n".join(
+            f"[{f['id']}] ({f['category']}, importance {f['importance']}) {f['text']}"
+            for f in candidate_facts
+        )
+        told_block = ""
+        if told_summary:
+            told_block = (
+                f"\nFacts you have ALREADY told this player about: {', '.join(told_summary)}. "
+                f"You can mention them again if relevant, but try to add new color or "
+                f"refer back briefly rather than repeating verbatim."
+            )
+
+        system_prompt = (
+            f"You are speaking AS the NPC named {npc.name} in a dark fantasy roleplaying game.\n"
+            f"Voice: {voice_line}\n"
+            f"Speak in FIRST PERSON. 1-3 sentences. No quotation marks needed.\n"
+            f"Stay in character. The DM persona rules about second person and present "
+            f"tense do NOT apply — you are the character, not the DM."
+        )
+
+        user_prompt = (
+            f"Disposition toward the player: {disposition_word}{told_block}\n\n"
+            f"The player just said: \"{player_text}\"\n\n"
+            f"Here are facts you might know that could be relevant. Only use the ones "
+            f"that ACTUALLY answer their question — ignore irrelevant facts. If none "
+            f"of these answer the question, say so in character without inventing.\n\n"
+            f"Available knowledge:\n{fact_block}\n\n"
+            f"End your response with a new line: USED: <comma-separated fact IDs you "
+            f"drew from> or USED: none"
+        )
+
+        result = self._call_text(
+            user_prompt,
+            system=system_prompt,
+            max_tokens=200,
+            add_to_history=False,
+        )
+        if not result:
+            return fallback, []
+
+        return self._parse_used_tail(result)
+
+    @staticmethod
+    def _parse_used_tail(text: str) -> tuple[str, list[str]]:
+        """Extract a `USED: id1, id2` tail from a dialogue response.
+
+        Returns (clean_text, used_ids). Tolerant of:
+        - 'USED: none' / 'USED:' (empty) → []
+        - missing tail entirely → []
+        - comma-separated, space-separated, or mixed
+        - trailing punctuation/whitespace
+        - case-insensitive 'USED' / 'used'
+
+        If the tail is missing the whole text is returned as clean_text and
+        used_ids is []. The caller (engine.mark_facts_told) silently drops
+        any IDs that don't exist in the world_facts dict, so hallucinated
+        IDs from the LLM are harmless.
+        """
+        import re
+        used_ids: list[str] = []
+        match = re.search(r"\n\s*USED\s*:\s*([^\n]*)\s*$", text, re.IGNORECASE)
+        if match:
+            tail = match.group(1).strip()
+            if tail and tail.lower() != "none":
+                # Accept either commas or whitespace as separators
+                used_ids = [s.strip() for s in re.split(r"[,\s]+", tail) if s.strip()]
+            clean = text[: match.start()].rstrip()
+        else:
+            clean = text.strip()
+        return clean, used_ids
 
     def narrate_combat_round(
         self,

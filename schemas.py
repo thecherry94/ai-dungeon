@@ -102,12 +102,34 @@ class LootEntry(BaseModel):
     drop_chance: float = Field(ge=0.0, le=1.0)  # 0.0 - 1.0
 
 
+class WorldFact(BaseModel):
+    """A canonical world-knowledge fact NPCs can reveal in dialogue.
+
+    Lives on GameState.world_facts. Indexed by wiki.WikiStore (SQLite FTS5)
+    for keyword retrieval. Filtered per-NPC by audience_tags ∩ knowledge_tags
+    (with explicit known_fact_ids overrides) and disposition tier.
+    """
+    id: str
+    subject: str                                              # primary thing this is about, e.g. "deepwarden"
+    category: str                                             # free-text: "location" | "history" | "rumor" | "person" | "item_lore" | "faction"
+    text: str                                                 # the fact, 1-3 sentences
+    aliases: list[str] = Field(default_factory=list)          # alternate names/spellings the player might use
+    audience_tags: list[str] = Field(default_factory=list)    # who plausibly knows this; intersected with NPC.knowledge_tags
+    importance: int = 3                                       # 1-5; ≤3 = common-tier, 4-5 = closely-held, gated by disposition
+    discovered: bool = False                                  # global "any NPC has revealed" flag — reserved for future event gating, unused in v1
+
+
 class NPC(BaseModel):
     id: str
     name: str
     tags: list[str] = Field(default_factory=list)
     hostile: bool = False
     dialogue_pool_id: Optional[str] = None
+    voice: str = ""                                                 # NEW: 1-line voice/personality grounding for narrator.respond_as_npc; falls back to description_prompt
+    knowledge_tags: list[str] = Field(default_factory=list)         # NEW: intersected with WorldFact.audience_tags to decide what this NPC plausibly knows
+    known_fact_ids: list[str] = Field(default_factory=list)         # NEW: explicit override; always known regardless of audience tags
+    told_player: set[str] = Field(default_factory=set)              # NEW: per-NPC bounded set of fact IDs already revealed; passed-as-intersection-only into prompts
+    disposition: int = 0                                            # NEW: -100..+100; v1 fixed at NPC creation; gates importance tier
     stats: Stats = Field(default_factory=lambda: Stats(
         strength=10, dexterity=10, constitution=10,
         intelligence=10, wisdom=10, charisma=10,
@@ -420,6 +442,7 @@ class GameState(BaseModel):
     rooms: dict[str, Room] = Field(default_factory=dict)
     items: dict[str, Item] = Field(default_factory=dict)  # all items in the game
     npcs: dict[str, NPC] = Field(default_factory=dict)  # all NPCs in the game
+    world_facts: dict[str, WorldFact] = Field(default_factory=dict)  # NEW: in-game wiki — see wiki.py
     turn_number: int = 0
     seed: int = 0
     tension: float = 0.5
