@@ -267,6 +267,29 @@ class Narrator:
 
         return skeleton
 
+    # Room-level field aliases some models emit instead of the canonical names.
+    # Keys are alternate names, values are the canonical RoomSkeleton field.
+    # Only promoted when the value is actually a bool — list/dict values are
+    # left in place and Pydantic's extra=ignore silently drops them.
+    _ROOM_FIELD_ALIASES = {
+        "hostile_npc": "has_npc",
+        "has_hostile_npc": "has_npc",
+        "friendly_npc": "has_npc",
+        "npc": "has_npc",
+        "locked_door": "has_locked_door",
+        "has_locked": "has_locked_door",
+        "locked": "has_locked_door",
+        "hidden_passage": "has_hidden_passage",
+        "secret_passage": "has_hidden_passage",
+        "has_hidden": "has_hidden_passage",
+        "hidden": "has_hidden_passage",
+    }
+
+    # Single-key envelope wrappers some models like to emit:
+    # {"dungeon": {...}}, {"skeleton": {...}}, etc. Unwrapped if the inner
+    # object looks like a DungeonSkeleton (has a "rooms" list or similar).
+    _ENVELOPE_KEYS = ("dungeon", "skeleton", "output", "result", "data", "layout", "map")
+
     def _normalize_skeleton(self, data: Any) -> dict:
         """Fix common LLM output quirks for dungeon skeletons."""
         import re
@@ -274,6 +297,21 @@ class Narrator:
         # If the model returned a list, wrap it
         if isinstance(data, list):
             data = {"rooms": data, "start_room_id": "", "theme": "dark fantasy dungeon"}
+
+        # Unwrap single-key envelopes like {"dungeon": {"rooms": [...]}} that
+        # some models emit instead of the flat DungeonSkeleton shape.
+        if isinstance(data, dict) and "rooms" not in data:
+            for envelope_key in self._ENVELOPE_KEYS:
+                inner = data.get(envelope_key)
+                if isinstance(inner, dict) and (
+                    "rooms" in inner
+                    or any(
+                        isinstance(v, list) and v and isinstance(v[0], dict)
+                        for v in inner.values()
+                    )
+                ):
+                    data = inner
+                    break
 
         # If rooms is missing but there's another key with a list
         if "rooms" not in data:
@@ -302,21 +340,50 @@ class Narrator:
                 ]
             elif isinstance(conns, list):
                 for conn in conns:
-                    if isinstance(conn, dict) and "target_room_id" in conn:
+                    if not isinstance(conn, dict):
+                        continue
+                    if "target_room_id" in conn:
                         conn["target_room_id"] = str(conn["target_room_id"])
-                    elif isinstance(conn, dict) and "target" in conn:
+                    elif "target" in conn:
                         conn["target_room_id"] = str(conn.pop("target"))
+                    elif "to" in conn:
+                        conn["target_room_id"] = str(conn.pop("to"))
+                    elif "room_id" in conn:
+                        conn["target_room_id"] = str(conn.pop("room_id"))
             else:
                 room["connections"] = []
+
+            # Alias alternate field names for the bool flags. Only promote
+            # when the value is a bool — list/dict values are left alone so
+            # Pydantic's extra=ignore can drop them.
+            for alias, canonical in self._ROOM_FIELD_ALIASES.items():
+                if alias in room and canonical not in room:
+                    val = room[alias]
+                    if isinstance(val, bool):
+                        room[canonical] = val
+                        room.pop(alias, None)
+
+            # Special case: "items" can be either a bool flag or a list of
+            # item objects depending on how the model interpreted the schema.
+            # If it's a bool, treat it as has_items. If it's a list, derive
+            # has_items from whether the list is non-empty.
+            if "items" in room and "has_items" not in room:
+                val = room["items"]
+                if isinstance(val, bool):
+                    room["has_items"] = val
+                    room.pop("items", None)
+                elif isinstance(val, list):
+                    room["has_items"] = len(val) > 0
+                    # Leave the list in place — Pydantic's extra=ignore drops it
 
             # Ensure boolean fields exist
             for field in ["has_npc", "has_items", "has_locked_door", "has_hidden_passage"]:
                 if field not in room:
                     room[field] = False
 
-        # Set start_room_id if missing
+        # Set start_room_id if missing — use the first room's id
         if not data.get("start_room_id") and data.get("rooms"):
-            data["start_room_id"] = data["rooms"][0]["id"]
+            data["start_room_id"] = str(data["rooms"][0].get("id", ""))
 
         return data
 

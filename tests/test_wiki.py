@@ -314,3 +314,88 @@ def test_npc_load_migration_from_old_save_without_dialogue_fields():
     assert n.known_fact_ids == []
     assert n.told_player == set()
     assert n.disposition == 0
+
+
+# ---------------------------------------------------------------------------
+# Regression — WikiStore thread safety
+# ---------------------------------------------------------------------------
+
+
+def test_wikistore_cross_thread_access_regression(sample_facts):
+    """Regression test for a bug found on first live run: WikiStore was
+    created in Textual's worker thread (via `run_worker(thread=True)` on
+    `_generate_world`), then `_finish_world_gen` (called via
+    `call_from_thread` on the main thread) touched the same connection
+    and crashed with 'SQLite objects created in a thread can only be
+    used in that same thread'.
+
+    Fix: `check_same_thread=False` on the sqlite3.connect call. Access
+    is naturally serialized by the game flow so the thread check is
+    safe to disable."""
+    import threading
+
+    store: list[WikiStore] = []
+    load_done = threading.Event()
+    search_result: list[list[dict]] = []
+    search_done = threading.Event()
+    errors: list[Exception] = []
+
+    def thread_a_create_and_load():
+        try:
+            s = WikiStore()
+            s.load(sample_facts)
+            store.append(s)
+        except Exception as e:
+            errors.append(e)
+        finally:
+            load_done.set()
+
+    def thread_b_search():
+        try:
+            load_done.wait(timeout=5)
+            if store:
+                result = store[0].search("catacombs")
+                search_result.append(result)
+        except Exception as e:
+            errors.append(e)
+        finally:
+            search_done.set()
+
+    t_a = threading.Thread(target=thread_a_create_and_load)
+    t_b = threading.Thread(target=thread_b_search)
+    t_a.start()
+    t_a.join()
+    t_b.start()
+    t_b.join()
+
+    assert not errors, f"cross-thread access raised: {errors}"
+    assert search_result, "search returned no results"
+    assert any(h["id"] == "fact_dungeon_origin" for h in search_result[0]), (
+        "search in thread B should find facts loaded in thread A"
+    )
+
+
+def test_wikistore_search_after_load_from_different_thread(sample_facts):
+    """Main-thread creates + loads, worker-thread searches. Covers the
+    reverse of the above: make sure a WikiStore created on one thread
+    can be searched from another even without a handoff."""
+    import threading
+
+    store = WikiStore()
+    store.load(sample_facts)
+
+    results: list[list[dict]] = []
+    errors: list[Exception] = []
+
+    def worker_search():
+        try:
+            results.append(store.search("hermit"))
+        except Exception as e:
+            errors.append(e)
+
+    t = threading.Thread(target=worker_search)
+    t.start()
+    t.join(timeout=5)
+
+    assert not errors, f"worker thread raised: {errors}"
+    assert results, "no result from worker thread"

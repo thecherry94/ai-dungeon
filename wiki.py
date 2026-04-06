@@ -33,7 +33,15 @@ class WikiStore:
     """
 
     def __init__(self) -> None:
-        self.conn = sqlite3.connect(":memory:")
+        # check_same_thread=False: Textual's run_worker(thread=True) creates
+        # the worker thread that initializes runtime services (including this
+        # store), but the main thread's _post_world_setup ALSO touches the
+        # store after the worker finishes and schedules _finish_world_gen via
+        # call_from_thread. The dialogue modal's worker thread also calls
+        # search() from yet another thread. Access is naturally serialized
+        # by the game flow (no two threads touch the store at the same time),
+        # so disabling the thread check is safe.
+        self.conn = sqlite3.connect(":memory:", check_same_thread=False)
         self.conn.execute("""
             CREATE VIRTUAL TABLE facts USING fts5(
                 id UNINDEXED,
