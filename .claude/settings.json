@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(python -c:*)",
+      "Bash(python -m:*)",
+      "Bash(python main.py)",
+      "Bash(pytest:*)",
+      "Bash(ruff:*)",
+      "Bash(mypy:*)",
+      "Bash(git status)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(ls:*)",
+      "Bash(wc:*)",
+      "Bash(jq:*)",
+      "Read"
+    ],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Read(./data/settings.json)",
+      "Read(./apikey.txt)",
+      "Read(./saves/*)"
+    ]
+  },
+  "hooks": {
+    "PreCompact": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreCompact\",\"additionalContext\":\"[DOC CHECK - PreCompact] Before context is compacted, review code changes made this session and update CLAUDE.md and ARCHITECTURE.md to reflect them. Documentation drift confuses future Claude instances.\\n\\nChecklist:\\n- New or renamed files? Update Project Structure in CLAUDE.md and File Structure in ARCHITECTURE.md.\\n- New or modified systems (engine, combat, events, narrator, seeder, secrets, save/load, UI, narration cache)? Update the relevant section in BOTH docs.\\n- Changed data models in schemas.py? Update schema references and the Data Model Hierarchy diagram in ARCHITECTURE.md.\\n- Resolved a design question? Move it from Open Design Questions (CLAUDE.md) to Design Decisions (ARCHITECTURE.md table).\\n- Finished a roadmap item? Mark it [x] in the relevant milestone in ARCHITECTURE.md.\\n\\nIf docs are already current, proceed with compaction normally. If not, update them NOW before context is lost and the next Claude instance inherits stale info.\"}}'",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd /mnt/HDD/hobbies/claude-sandbox/ai-dungeon 2>/dev/null || exit 0; code_lines=$(git diff HEAD --numstat -- '*.py' '*.tcss' '*.txt' 2>/dev/null | awk '{s+=$1+$2} END {print s+0}'); docs_lines=$(git diff HEAD --numstat -- CLAUDE.md ARCHITECTURE.md 2>/dev/null | awk '{s+=$1+$2} END {print s+0}'); if [ \"${code_lines:-0}\" -ge 50 ] && [ \"${docs_lines:-0}\" -eq 0 ]; then printf '%s' \"{\\\"systemMessage\\\":\\\"[Doc drift] ~${code_lines} lines of code changed since last commit but CLAUDE.md and ARCHITECTURE.md are untouched. Consider asking Claude to update docs before you run out of context.\\\"}\"; fi",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"[Catacombs project context] This is the Catacombs LLM-powered roguelike project. Read CLAUDE.md and ARCHITECTURE.md for the current state of the codebase. Key rule: when you make changes that affect documented systems (engine, combat, events, narrator, seeder, secrets, save/load, UI, narration cache, schemas), update BOTH docs before the conversation ends or compacts. A PreCompact hook will remind you, but dont wait for it.\"}}'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

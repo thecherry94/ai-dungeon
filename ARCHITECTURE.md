@@ -206,6 +206,7 @@ classDiagram
         +int intelligence
         +int wisdom
         +int charisma
+        +ClassVar VALID_STATS
         +modifier(stat) int
     }
 
@@ -218,6 +219,7 @@ classDiagram
         +list~RoomSecret~ secrets
         +bool visited
         +str description_prompt
+        +str? cached_narration
     }
 
     class RoomSecret {
@@ -627,6 +629,24 @@ After the mechanical results of a combat round are displayed, the narrator adds 
 
 When the player types non-numeric input (free text), the narrator handles it via `narrate_free_text`. This is the most complex narration call because it also handles secret discovery. See the Room Secrets System section below.
 
+### Room Narration Cache
+
+Room entry narrations are cached on the `Room` model itself via a `cached_narration: Optional[str]` field. This is the single biggest LLM cost optimization in the game.
+
+**How it works:**
+- **First visit** → LLM generates narration → result is stored in `room.cached_narration` → displayed.
+- **Revisit with cache** → no LLM call. UI shows `"You return to the {room.name}."` followed by the normal items/NPCs listing.
+- **Revisit without cache** (old save or edge case) → LLM is called once, result is cached for future revisits.
+
+**What still fires on revisits:**
+- Events from the event pool (random encounters, room-triggered events)
+- DM interjections (still roll the 20% / 40% chance)
+- Secret discoveries (free text still works)
+
+**Persistence:** `cached_narration` is a Pydantic field on `Room`, which is part of `GameState`, which serializes cleanly via `model_dump()`. The cache survives save/load automatically. Old saves without the field deserialize with `None` (the default) and re-cache on next visit.
+
+**Why cache only the base narration:** Variety seeds and anti-repetition history matter for first-time descriptions, but showing a stale cached description on revisit feels more consistent than generating a fresh one every time. The player remembers what the room looked like; they don't need a new sensory angle on every re-entry. Events and interjections carry the "something is different this time" signal.
+
 ## Room Secrets System
 
 Rooms can contain hidden discoverables that are found through free text interaction, not mechanical actions. This system creates emergent exploration where the player has to pay attention to DM hints and investigate using natural language.
@@ -696,6 +716,146 @@ The DM interjection system (see above) is the primary mechanism for guiding play
 
 If a secret has a `stat_check` and the player fails the roll, they get a message acknowledging that something is there but they cannot access it. The secret remains undiscovered and can be attempted again on a future free text interaction.
 
+### Stat Alias Resolution
+
+LLMs frequently return stat names in varied formats: `"str"`, `"perception"`, `"stealth"`, `"athletics"`. The seeder (`seeder.py:_resolve_stat_check`) maps these to the canonical six stats before storing the secret:
+
+| LLM output | Resolves to |
+|------------|-------------|
+| `str`, `strength` | strength |
+| `dex`, `dexterity`, `acrobatics`, `stealth` | dexterity |
+| `con`, `constitution` | constitution |
+| `int`, `intelligence`, `arcana`, `investigation`, `nature`, `religion` | intelligence |
+| `wis`, `wisdom`, `perception`, `insight`, `medicine`, `survival` | wisdom |
+| `cha`, `charisma`, `persuasion`, `deception`, `intimidation` | charisma |
+| anything else | `None` (stat check silently disabled, warning logged) |
+
+The engine adds a defense-in-depth guard in `discover_secret()`: even if an invalid stat somehow reaches it, the check is skipped rather than crashing. `Stats.VALID_STATS` is a class-level `ClassVar[set[str]]` that both layers reference.
+
+### Item Reward Creation
+
+When a secret has `reward_type: "item"`, the seeder creates a **real `Item` object** in `GameState.items` (not just an orphaned ID). Item type is guessed from the generated name:
+
+- Name contains `"key"` → `ItemType.KEY`
+- Name contains `"potion"`, `"salve"`, `"elixir"`, `"balm"`, `"herb"` → `ItemType.CONSUMABLE`
+- Otherwise → `ItemType.MISC`
+
+The item is added to the `available_items` dict passed to `_convert_secret()`, which flows back to `detail_room()` → `new_items` → `GameState.items` via the existing merge in `_detail_current_room()`.
+
+### Lore Reward Type
+
+Lore-type secrets set a `lore_{secret_id}` flag on the player. This allows future events, NPCs, or quests to gate content on "has the player discovered this piece of lore?" without needing a separate lore tracking system.
+
+### Description-Anchored Secrets
+
+The `data/templates/room_detail.txt` template instructs the LLM that every secret's `trigger_concept` **must** reference something explicitly mentioned in the room description. Hints reference the same feature from a different angle. Example:
+
+```
+Description: "Dark water pools in the basin beneath a cracked gargoyle."
+Secret:
+  trigger_concept: "the cracked gargoyle above the basin"
+  hint: "Water drips from the gargoyle's mouth in an unnatural rhythm."
+  discovery_narration: "You reach into the gargoyle's maw and find a tarnished key wedged in its throat."
+  reward_type: "item"
+  reward_description: "Gargoyle Key"
+```
+
+This keeps secrets feeling grounded instead of arbitrary. The player investigates things they actually saw in the description.
+
+## Save / Load System
+
+Three manual save slots with a modal UI. Engine already had working `save()` and `load()` methods that serialize the full `GameState` as JSON — this system adds the UI layer.
+
+### Storage
+
+- `saves/slot_1.json`, `saves/slot_2.json`, `saves/slot_3.json` — gitignored via `saves/*.json`
+- Full `GameState` serialized via Pydantic `model_dump(mode="json")`, indented for readability
+- **No sidecar metadata files** — metadata is read directly from save files by parsing `player.name`, `player.position` → `rooms[pos].name`, `turn_number`, and file mtime
+
+### SaveLoadScreen
+
+One `ModalScreen` class with `mode: "save" | "load"` parameter. Single widget tree, mode branches only in the slot-click handler and in label formatting.
+
+**Widget layout:**
+```
+Container #saveload-modal
+  Container #saveload-container
+    Static #saveload-title       ("⚔ Save Game ⚔" or "⚔ Load Game ⚔")
+    Static #saveload-subtitle    (mode-specific hint)
+    Vertical #saveload-slots
+      Button #slot-1 .slot-btn   (multi-line Rich markup label)
+      Button #slot-2 .slot-btn
+      Button #slot-3 .slot-btn
+    Static #saveload-status      (ephemeral: saved / overwrite / error)
+    Button #saveload-back .saveload-btn
+```
+
+**Slot label format:**
+- Empty: `Slot 1 — Empty` + `(Press to save here)` (save mode) or `—` (load mode)
+- Occupied: `Slot 1 — Aldric the Bold` + `Hall of Whispers · Turn 42  2026-04-05 18:23`
+- Corrupt: `Slot 1 — <corrupt>` (red)
+
+### Flows
+
+**Save flow:**
+1. Player presses `S` in `GameScreen` → `GameApp._open_save_screen()` → push `SaveLoadScreen(mode="save")`
+2. Click slot → if empty, save immediately; if occupied, arm overwrite confirmation via inline status line
+3. Second press on the same slot → `GameApp._save_to_slot(slot)` → `engine.save(path)`
+4. Status updates to "Saved to slot N", toast notification, slot label refreshes. Modal stays open.
+
+**Load flow:**
+1. Player clicks "Load Game" on `TitleScreen` → push `SaveLoadScreen(mode="load")`
+2. Click occupied slot → `_do_load()` dismisses the modal and calls `GameApp._load_from_slot(slot)`
+3. `_load_from_slot()` creates fresh `GameEngine`, calls `engine.load(path)`, calls `_init_runtime_services()` to re-initialize narrator/seeder/event_engine
+4. Push `GameScreen` → `on_game_screen_ready()` fires → current room is narrated (via cache if available)
+
+### Overwrite Confirmation (inline, not modal-on-modal)
+
+Press-twice pattern avoids nested modals. The status line shows the armed state:
+
+```
+First press on Slot 1:  [#cc8844]Slot 1 has a save. Press Slot 1 again to overwrite, or pick another slot.[/]
+Press a different slot: armed state cleared, that slot saves directly
+Press Slot 1 again:     commits the overwrite, saves, shows "Saved to slot 1."
+```
+
+### `_init_runtime_services()` Refactor
+
+Before save/load, `_generate_world()` had inline narrator/seeder/event_engine initialization. With two entry points (new game and load), this was extracted:
+
+```python
+def _init_runtime_services(self) -> None:
+    """Initialize narrator, seeder, and event_engine from current engine.
+
+    Precondition: self.engine exists (state may or may not be loaded).
+    Called by both _generate_world (new game) and _load_from_slot (load).
+    """
+    config = _load_settings()
+    self.narrator = Narrator(config, self.engine.rng, BASE_DIR)
+    self.narrator.on_llm_call = self._on_llm_call
+    self.seeder = Seeder(self.narrator)
+    self.event_engine = EventEngine(self.engine.rng)
+```
+
+`_fallback_static_world()` now uses the pre-existing `event_engine` (no longer creates its own) and just calls `.load_events()` on it.
+
+### Error Handling
+
+| Scenario | Where it's caught | UX |
+|----------|-------------------|-----|
+| Corrupt JSON | `_read_slot_metadata` (catches `JSONDecodeError`) | Shows `<corrupt>` label, blocks selection |
+| Missing file on load | `_load_from_slot` (catches `FileNotFoundError`) | Error toast, `self.engine = None` |
+| Schema mismatch (old save) | `_load_from_slot` (catches `Exception`) | Error toast with Pydantic message |
+| Permission denied / disk full | `SaveLoadScreen._do_save` (catches `Exception`) | Red status line |
+| Missing saves directory | `engine.save()` (`mkdir(parents=True, exist_ok=True)`) | Auto-created |
+
+### Design Decisions
+
+- **Load is title-screen only**, not mid-game. Roguelike convention, also avoids the mess of popping GameScreen and rewiring state.
+- **Save during combat is allowed** — `GameState.combat` serializes fine, loading resumes mid-combat with correct turn state.
+- **Three slots, no more**. Keeps the UI simple. If this becomes limiting, a "named save" system can be added later.
+- **Metadata read from the save file** — no parallel metadata file to desync.
+
 ## File Structure
 
 ```
@@ -715,8 +875,8 @@ ai-dungeon/
 ├── llm_backend.py           # LLMBackend protocol, OllamaBackend, OpenRouterBackend
 │
 ├── ui/
-│   ├── app.py               # GameApp(App) — bridges Textual UI to engine + narrator
-│   ├── screens.py           # Title, Settings, CharacterCreation, Loading, Game, GameOver, Inventory
+│   ├── app.py               # GameApp(App) — bridges Textual UI to engine + narrator; _init_runtime_services, save/load
+│   ├── screens.py           # Title, Settings, CharacterCreation, Loading, Game, GameOver, Inventory, SaveLoad
 │   ├── widgets.py           # StatsBar, NarrativeLog, ActionPanel, PerfMonitor
 │   └── styles.tcss          # Dark fantasy Textual CSS theme
 │
@@ -760,6 +920,9 @@ ai-dungeon/
 | World generation | Hybrid (skeleton at start, detail on-the-fly) | Skeleton gives structure quickly. Room detail on first visit avoids wasting LLM calls on rooms the player never reaches. |
 | Secret discovery | LLM judges player free text against trigger concepts | The `[SECRET:id]` tag system lets the LLM decide if the player's action matches, while the engine handles all mechanical rewards. |
 | Degradation | Full fallback to static content | Game is playable without any LLM. Static test dungeon in `data/` serves as fallback if generation fails. |
+| Room narration caching | Cache first-visit narration on the `Room` model | Revisiting a room shouldn't cost an LLM call. First visit caches the output; revisits use a short "You return to..." prefix and skip the LLM. Events and interjections still fire on revisits. |
+| Save/Load | 3 manual slots, title-screen load only | Load from title keeps the flow simple and matches roguelike convention. Save in-game via `S` hotkey. Metadata read directly from save files (no sidecar). |
+| Stat check alias resolution | Seeder maps LLM variants to canonical stats | LLMs return `"str"`, `"perception"`, `"stealth"`, etc. The seeder normalizes these before storing. Invalid stats silently disable the check rather than crashing. |
 
 ## Known Issues
 
@@ -796,8 +959,8 @@ Progressive build order. Each milestone builds on the previous one.
 - [x] **Multiple enemies** — target selection in combat when multiple hostiles present
 - [x] **Loading screen** — progress bar and log during dungeon generation
 - [x] **Performance monitor** — GPU/VRAM/LLM timing overlay (F3 toggle)
+- [x] **Save/Load UI** — 3 manual slots, `S` hotkey in-game, "Load Game" on title screen, press-twice overwrite confirmation
 - [ ] **Fix UI layout issues** — resolve remaining bottom clipping at small terminal sizes
-- [ ] **Save/Load UI** — add "Load Game" to title screen, save button/hotkey during gameplay
 - [ ] **Deeper combat** — AOE abilities, status-inflicting attacks, varied enemy AI
 - [ ] **NPC interaction** — basic dialogue trees, barter/trade system
 - [ ] **More static content** — expand test dungeon for better offline fallback
@@ -837,6 +1000,8 @@ Progressive build order. Each milestone builds on the previous one.
 - [x] **Room secrets system** — hidden discoverables found through free text, LLM-judged triggers, `[SECRET:id]` tags
 - [x] **Settings screen** — in-game backend/model/API key configuration with connection testing
 - [x] **LLM backend abstraction** — `LLMBackend` protocol with Ollama + OpenRouter implementations
+- [x] **Room narration cache** — first-visit narration cached on the `Room` model, revisits skip the LLM entirely
+- [x] **Secrets system polish** — real `Item` creation for item rewards, lore handler, stat alias resolution, description-anchored triggers in template
 - [ ] **Quest system** — multi-step objectives with journal tracking, quest-giving NPCs, rewards
 - [ ] **Status effect depth** — burning, frozen, blinded, blessed, cursed — each with mechanical + narrative impact
 - [ ] **Environmental storytelling** — rooms remember what happened in them (blood stains after combat, opened chests)

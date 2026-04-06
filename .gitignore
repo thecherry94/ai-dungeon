@@ -19,3 +19,6 @@ knowledge/
 .idea/
 *.swp
 *~
+
+# Claude Code local settings (auto-generated ad-hoc permissions)
+.claude/settings.local.json

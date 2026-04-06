@@ -45,6 +45,12 @@ Player Input
 - An anti-repetition system feeds recent narration excerpts back to the LLM with instructions to avoid reusing phrasing.
 - One call = one job. Never multi-task the LLM.
 
+**Room Narration Cache**
+- First-visit room narration is cached on the `Room` model (`cached_narration: Optional[str]`).
+- On revisit, the UI shows "You return to the {room.name}." with the existing items/NPCs listing — NO LLM call. Events and DM interjections still fire normally.
+- The cache persists through save/load automatically (it's a Pydantic field on the `Room` model).
+- Old saves without the field degrade gracefully — cache fills on next visit.
+
 ### Event Engine
 
 - Base event probability per turn (~30%), modified by game state (low HP reduces chance, "cursed" flag boosts it).
@@ -91,6 +97,22 @@ Hidden discoverables in rooms, found through free-text interaction:
 - The LLM receives secret data in its prompt and outputs `[SECRET:id]` tags when the player's free text matches a trigger.
 - Secrets can require stat checks (e.g., WIS DC 12) before granting rewards.
 - DM interjections subtly hint at undiscovered secrets (40% chance per action when secrets exist, vs 20% otherwise).
+- **Item rewards create real `Item` objects** — when a secret grants an item, `seeder._convert_secret()` builds a full `Item` from the generated description (type heuristics: "key" → KEY, "potion/salve/elixir" → CONSUMABLE, else MISC) and adds it to `GameState.items`.
+- **Lore rewards set a `lore_{secret_id}` flag** on the player so lore discoveries can gate future events or dialogue.
+- **Stat check aliases** — LLMs often return stat names like "str", "perception", "stealth". The seeder maps these to canonical stats (strength, wisdom, dexterity). Invalid stats are silently disabled rather than crashing.
+- **Description-anchored secrets** — `data/templates/room_detail.txt` instructs the LLM that every `trigger_concept` must reference a feature explicitly mentioned in the room description. Hints point toward the trigger from a different angle.
+
+### Save / Load
+
+Three manual save slots with a modal UI:
+- **Press `S` in-game** to open `SaveLoadScreen` in save mode. Slots show character name, room name, turn count, and timestamp.
+- **"Load Game" button on the title screen** opens the same screen in load mode.
+- Save files: `saves/slot_{1,2,3}.json` (gitignored). Metadata is read directly from the save files — no sidecar files.
+- **Overwrite confirmation** is inline (press occupied slot once → status prompt; press again → commit). Pressing a different slot clears the armed state.
+- **Corrupt saves** are detected by `_read_slot_metadata()` and displayed as `<corrupt>` — they can't be loaded.
+- Load is title-screen-only (roguelike convention). Save is in-game-only.
+- `GameState.combat` serializes cleanly, so saving mid-combat works.
+- Narrator, seeder, and event_engine are initialized via a shared `_init_runtime_services()` helper in `GameApp` — used by both the new-game path and the load path.
 
 ## Tech Stack
 
@@ -120,8 +142,8 @@ ai-dungeon/
 ├── seeder.py            # Seeder -- hybrid world gen (skeleton at start, room detail on-the-fly)
 ├── llm_backend.py       # LLMBackend protocol + OllamaBackend + OpenRouterBackend
 ├── ui/
-│   ├── app.py           # GameApp -- Textual App, bridges UI to engine + narrator
-│   ├── screens.py       # TitleScreen, CharacterCreation, Settings, Loading, GameScreen, GameOver, InventoryScreen
+│   ├── app.py           # GameApp -- Textual App, bridges UI to engine + narrator; _init_runtime_services helper
+│   ├── screens.py       # TitleScreen, CharacterCreation, Settings, Loading, GameScreen, GameOver, InventoryScreen, SaveLoadScreen
 │   ├── widgets.py       # StatsBar, NarrativeLog, ActionPanel, PerfMonitor
 │   └── styles.tcss      # Dark fantasy Textual CSS theme
 ├── data/
@@ -160,15 +182,16 @@ ai-dungeon/
 
 The TUI is built with Textual and uses a dark fantasy aesthetic (gold #c4a44a on dark backgrounds):
 
-- **TitleScreen:** ASCII art title ("CATACOMBS"), New Game / Settings / Quit buttons
+- **TitleScreen:** ASCII art title ("CATACOMBS"), New Game / Load Game / Settings / Quit buttons
 - **CharacterCreationScreen:** Name input, point-buy stat allocation (72 points across 6 stats, range 3-18), random roll option
 - **SettingsScreen:** Backend selector (Ollama/OpenRouter), model input with typeahead suggestions (fetches live model lists), API key input, test connection button, test prompt button
 - **LoadingScreen:** Progress bar, status text, elapsed timer, scrolling log of generation steps
 - **GameScreen:** StatsBar (top -- room name, HP bar, AC, equipment, status effects, all 6 stats), PerfMonitor (F3 toggle -- GPU util, VRAM, temp, LLM call timing), NarrativeLog (center -- scrolling narrative), ActionPanel (bottom -- numbered actions), text input (bottom -- number for actions, free text for RP)
 - **GameOverScreen:** Death cause, turn count, restart/quit
 - **InventoryScreen:** Modal with DataTable (item name, type, weight, status), equip/use/drop buttons
+- **SaveLoadScreen:** Modal with 3 slots showing character name, room, turn count, timestamp. Single class handles both save and load via `mode` parameter. Press-twice overwrite confirmation via inline status line.
 
-Key bindings: F3 (perf monitor), I (inventory), Escape (quit).
+Key bindings: F3 (perf monitor), I (inventory), **S (save)**, Escape (quit).
 
 ## Design Decisions (Settled)
 
@@ -189,16 +212,18 @@ Key bindings: F3 (perf monitor), I (inventory), Escape (quit).
 15. Genre: Dark fantasy.
 16. LLM backend: Backend-agnostic (Ollama local, OpenRouter cloud), configurable via settings UI.
 17. Terminal UI: Textual (full TUI framework with screens, widgets, CSS theming).
+18. Save/Load: 3 manual slots. Save in-game via `S` hotkey, load from title screen. Roguelike convention: load is title-screen-only, not mid-game.
+19. Room narration caching: First visit calls LLM and caches result on the Room. Revisits skip the LLM entirely.
 
 ## Open Design Questions (Still Brainstorming)
 
-- Save/load UX: currently engine has save/load methods but no UI to trigger them. How should save slots work?
 - Multi-run progression: roguelike unlocks across runs? Meta-progression?
 - Quest system: how structured should quests be? Flag-based triggers exist but no formal quest tracking.
 - NPC dialogue depth: currently free-text only, no dialogue trees or conversation memory.
 - World connectivity validation: ensuring the skeleton graph is fully connected and navigable.
 - Balancing: item power, enemy difficulty scaling, event severity tuning.
 - Content variety: how many events/items/NPCs does the LLM need to generate to feel non-repetitive?
+- Auto-save: currently manual only. Should we add optional auto-save on room transitions as a safety net?
 
 ## Code Style
 
