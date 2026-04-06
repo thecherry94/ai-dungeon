@@ -452,3 +452,85 @@ GameOverScreen {
     background: #2a1a0a;
     border: solid #c4a44a;
 }
+
+
+/* ---- Save/Load Modal ---- */
+
+#saveload-modal {
+    align: center middle;
+}
+
+#saveload-container {
+    width: 64;
+    height: auto;
+    max-height: 28;
+    padding: 1 2;
+    border: heavy #c4a44a;
+    background: #111111;
+}
+
+#saveload-title {
+    text-align: center;
+    color: #c4a44a;
+    text-style: bold;
+    height: 1;
+    margin: 0 0 1 0;
+}
+
+#saveload-subtitle {
+    text-align: center;
+    color: #666666;
+    height: 1;
+    margin: 0 0 1 0;
+}
+
+#saveload-slots {
+    width: 100%;
+    height: auto;
+}
+
+.slot-btn {
+    width: 100%;
+    height: auto;
+    min-height: 4;
+    margin: 0 0 1 0;
+    padding: 0 1;
+    background: #1a1a1a;
+    color: #cccccc;
+    border: solid #333333;
+    content-align: left middle;
+    text-align: left;
+}
+
+.slot-btn:hover {
+    background: #2a1a0a;
+    border: solid #c4a44a;
+}
+
+.slot-btn:focus {
+    background: #2a1a0a;
+    border: solid #c4a44a;
+    text-style: bold;
+}
+
+#saveload-status {
+    text-align: center;
+    height: auto;
+    min-height: 1;
+    max-height: 2;
+    margin: 1 0 0 0;
+    color: #aaaaaa;
+}
+
+.saveload-btn {
+    width: 100%;
+    margin: 1 0 0 0;
+    background: #1a1a1a;
+    color: #c4a44a;
+    border: solid #333333;
+}
+
+.saveload-btn:hover {
+    background: #2a1a0a;
+    border: solid #c4a44a;
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -18,13 +19,14 @@ from schemas import (
 from seeder import Seeder
 from ui.screens import (
     CharacterCreationScreen, GameOverScreen, GameScreen, InventoryScreen,
-    LoadingScreen, SettingsScreen, TitleScreen, _load_settings,
+    LoadingScreen, SaveLoadScreen, SettingsScreen, TitleScreen, _load_settings,
 )
 from ui.widgets import ActionPanel, NarrativeLog, PerfMonitor, StatsBar
 from world import WorldManager
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 BASE_DIR = Path(__file__).parent.parent
+SAVES_DIR = BASE_DIR / "saves"
 
 
 class GameApp(App):
@@ -62,16 +64,26 @@ class GameApp(App):
         # Run dungeon generation in a worker thread
         self.run_worker(self._generate_world, thread=True)
 
-    def _generate_world(self) -> None:
-        """Worker: generate dungeon via LLM, then switch to game screen."""
-        seed = int(time.time())
-        self.engine = GameEngine(seed=seed)
+    def _init_runtime_services(self) -> None:
+        """Initialize narrator, seeder, and event_engine from current engine.
 
-        # Init narrator with saved settings
+        Precondition: self.engine exists (state may or may not be loaded).
+        Called by both _generate_world (new game) and _load_from_slot (load).
+        """
+        assert self.engine
         config = _load_settings()
         self.narrator = Narrator(config, self.engine.rng, BASE_DIR)
         self.narrator.on_llm_call = self._on_llm_call
         self.seeder = Seeder(self.narrator)
+        self.event_engine = EventEngine(self.engine.rng)
+
+    def _generate_world(self) -> None:
+        """Worker: generate dungeon via LLM, then switch to game screen."""
+        seed = int(time.time())
+        self.engine = GameEngine(seed=seed)
+        self._init_runtime_services()
+        assert self.narrator
+        config = self.narrator.config
 
         if not self.narrator.available:
             self.call_from_thread(self._loading_status, f"{config.backend} not available — using test dungeon...", 0.3)
@@ -144,9 +156,6 @@ class GameApp(App):
         assert self.engine.state
         self.engine.state.player.equipped_weapon = "rusty_dagger"
 
-        # Init event engine (starts empty, events added as rooms are detailed)
-        self.event_engine = EventEngine(self.engine.rng)
-
         # Detail the starting room immediately
         self.call_from_thread(self._loading_status, "Asking LLM to detail the entrance room...", 0.85)
         try:
@@ -178,7 +187,8 @@ class GameApp(App):
         )
         self.engine.state.player.equipped_weapon = "rusty_dagger"
 
-        self.event_engine = EventEngine(self.engine.rng)
+        # event_engine already created by _init_runtime_services()
+        assert self.event_engine
         self.event_engine.load_events(DATA_DIR / "events")
 
     def _loading_status(self, text: str, progress: float) -> None:
@@ -195,6 +205,41 @@ class GameApp(App):
         self.pop_screen()  # remove loading screen
         game_screen = GameScreen()
         self.push_screen(game_screen)
+
+    # ------------------------------------------------------------------
+    # Save / Load
+    # ------------------------------------------------------------------
+
+    def _open_save_screen(self) -> None:
+        """Called by GameScreen when player presses `s`."""
+        self.push_screen(SaveLoadScreen(mode="save"))
+
+    def _save_to_slot(self, slot: int) -> None:
+        """Save current game state to slot_{slot}.json. Raises on failure."""
+        assert self.engine and self.engine.state, "No game in progress"
+        assert 1 <= slot <= 3, f"Invalid slot: {slot}"
+        path = SAVES_DIR / f"slot_{slot}.json"
+        self.engine.save(path)
+
+    def _load_from_slot(self, slot: int) -> None:
+        """Load a saved game and push GameScreen.
+
+        Called from SaveLoadScreen (already dismissed by the time this runs).
+        """
+        path = SAVES_DIR / f"slot_{slot}.json"
+        try:
+            self.engine = GameEngine(seed=0)  # seed overwritten by load()
+            self.engine.load(path)
+        except FileNotFoundError:
+            self.notify(f"Slot {slot} is empty.", severity="error")
+            self.engine = None
+            return
+        except Exception as e:
+            self.notify(f"Load failed: {e}", severity="error")
+            self.engine = None
+            return
+        self._init_runtime_services()
+        self.push_screen(GameScreen())
 
     # ------------------------------------------------------------------
     # Room detailing (on-the-fly)

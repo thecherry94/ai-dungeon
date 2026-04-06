@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 from textual import on
@@ -43,12 +44,17 @@ class TitleScreen(Screen):
             yield Static("A Dark Fantasy Roguelike", id="title-subtitle")
             with Vertical(id="title-menu"):
                 yield Button("New Game", id="btn-new-game", variant="default")
+                yield Button("Load Game", id="btn-load-game", variant="default")
                 yield Button("Settings", id="btn-settings", variant="default")
                 yield Button("Quit", id="btn-quit", variant="default")
 
     @on(Button.Pressed, "#btn-new-game")
     def start_new_game(self) -> None:
         self.app.push_screen(CharacterCreationScreen())
+
+    @on(Button.Pressed, "#btn-load-game")
+    def open_load(self) -> None:
+        self.app.push_screen(SaveLoadScreen(mode="load"))
 
     @on(Button.Pressed, "#btn-settings")
     def open_settings(self) -> None:
@@ -163,6 +169,7 @@ class GameScreen(Screen):
     BINDINGS = [
         ("f3", "toggle_perf", "Perf Monitor"),
         ("i", "show_inventory", "Inventory"),
+        ("s", "save_game", "Save"),
         ("escape", "quit_game", "Quit"),
     ]
 
@@ -204,6 +211,9 @@ class GameScreen(Screen):
     def action_show_inventory(self) -> None:
         self.app._show_inventory()  # type: ignore
 
+    def action_save_game(self) -> None:
+        self.app._open_save_screen()  # type: ignore
+
     def action_quit_game(self) -> None:
         self.app.exit()
 
@@ -230,6 +240,46 @@ def _load_settings() -> NarratorConfig:
 def _save_settings(config: NarratorConfig) -> None:
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS_PATH.write_text(json.dumps(config.model_dump(), indent=2))
+
+
+def _read_slot_metadata(slot: int, saves_dir: Path) -> dict | None:
+    """Return metadata for a save slot, or None if empty.
+
+    On successful read: returns {'name', 'room_name', 'turn_number',
+    'timestamp', 'corrupt': False}.
+    On parse failure: returns a dict with 'corrupt': True (so callers can
+    still show something in the UI).
+    On missing file: returns None.
+    """
+    path = saves_dir / f"slot_{slot}.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+        player = data.get("player", {}) or {}
+        rooms = data.get("rooms", {}) or {}
+        pos = player.get("position", "")
+        room_name = rooms.get(pos, {}).get("name", "Unknown")
+        mtime = datetime.fromtimestamp(path.stat().st_mtime)
+        return {
+            "name": player.get("name", "?"),
+            "room_name": room_name,
+            "turn_number": data.get("turn_number", 0),
+            "timestamp": mtime.strftime("%Y-%m-%d %H:%M"),
+            "corrupt": False,
+        }
+    except (json.JSONDecodeError, OSError, KeyError, TypeError, AttributeError):
+        try:
+            mtime = datetime.fromtimestamp(path.stat().st_mtime)
+            return {
+                "name": "<corrupt>",
+                "room_name": "—",
+                "turn_number": 0,
+                "timestamp": mtime.strftime("%Y-%m-%d %H:%M"),
+                "corrupt": True,
+            }
+        except OSError:
+            return None
 
 
 class SettingsScreen(Screen):
@@ -588,4 +638,134 @@ class InventoryScreen(ModalScreen):
         self.dismiss()
 
     def key_escape(self) -> None:
+        self.dismiss()
+
+
+# ---------------------------------------------------------------------------
+# Save / Load Modal
+# ---------------------------------------------------------------------------
+
+class SaveLoadScreen(ModalScreen):
+    """Save or load game — 3 slots, metadata-driven display.
+
+    mode="save": opened from GameScreen via `s` key. Writes state to a slot.
+    mode="load": opened from TitleScreen via "Load Game" button. Reads state.
+    """
+
+    BINDINGS = [("escape", "close", "Close")]
+
+    SLOT_COUNT = 3
+    SAVES_DIR = Path(__file__).parent.parent / "saves"
+
+    def __init__(self, mode: str) -> None:
+        super().__init__()
+        assert mode in ("save", "load"), f"Invalid mode: {mode}"
+        self.mode = mode
+        self._pending_overwrite_slot: int | None = None
+
+    def compose(self) -> ComposeResult:
+        with Container(id="saveload-modal"):
+            with Container(id="saveload-container"):
+                title = "⚔ Save Game ⚔" if self.mode == "save" else "⚔ Load Game ⚔"
+                subtitle = (
+                    "Select a slot to save your current game."
+                    if self.mode == "save"
+                    else "Select a slot to restore a saved game."
+                )
+                yield Static(title, id="saveload-title")
+                yield Static(subtitle, id="saveload-subtitle")
+                with Vertical(id="saveload-slots"):
+                    for slot in range(1, self.SLOT_COUNT + 1):
+                        yield Button(
+                            "",
+                            id=f"slot-{slot}",
+                            classes="slot-btn",
+                        )
+                yield Static("", id="saveload-status")
+                yield Button("Back [Esc]", id="saveload-back", classes="saveload-btn")
+
+    def on_mount(self) -> None:
+        self._refresh_slots()
+
+    def _refresh_slots(self) -> None:
+        for slot in range(1, self.SLOT_COUNT + 1):
+            btn = self.query_one(f"#slot-{slot}", Button)
+            btn.label = self._format_slot_label(slot)
+
+    def _format_slot_label(self, slot: int) -> str:
+        meta = _read_slot_metadata(slot, self.SAVES_DIR)
+        if meta is None:
+            hint = "(Press to save here)" if self.mode == "save" else "—"
+            return f"[bold]Slot {slot}[/] — [#666666]Empty[/]\n  [#444444]{hint}[/]"
+        if meta["corrupt"]:
+            return (
+                f"[bold]Slot {slot}[/] — [#cc4444]<corrupt>[/]\n"
+                f"  [#666666]{meta['timestamp']}[/]"
+            )
+        return (
+            f"[bold]Slot {slot}[/] — [#c4a44a]{meta['name']}[/]\n"
+            f"  [#aaaaaa]{meta['room_name']} · Turn {meta['turn_number']}[/]  "
+            f"[#666666]{meta['timestamp']}[/]"
+        )
+
+    @on(Button.Pressed, ".slot-btn")
+    def slot_pressed(self, event: Button.Pressed) -> None:
+        btn_id = event.button.id or ""
+        if not btn_id.startswith("slot-"):
+            return
+        try:
+            slot = int(btn_id.split("-")[1])
+        except (IndexError, ValueError):
+            return
+
+        meta = _read_slot_metadata(slot, self.SAVES_DIR)
+        status = self.query_one("#saveload-status", Static)
+
+        if self.mode == "save":
+            if meta is None or meta.get("corrupt"):
+                # Empty or corrupt — overwrite immediately
+                self._pending_overwrite_slot = None
+                self._do_save(slot)
+            elif self._pending_overwrite_slot == slot:
+                # Second press on the same slot — commit the overwrite
+                self._pending_overwrite_slot = None
+                self._do_save(slot)
+            else:
+                # First press on an occupied slot — arm the confirmation
+                self._pending_overwrite_slot = slot
+                status.update(
+                    f"[#cc8844]Slot {slot} has a save. "
+                    f"Press Slot {slot} again to overwrite, or pick another slot.[/]"
+                )
+        else:  # load mode
+            self._pending_overwrite_slot = None
+            if meta is None:
+                status.update("[#666666]That slot is empty.[/]")
+                return
+            if meta.get("corrupt"):
+                status.update("[#cc4444]That save is corrupt and can't be loaded.[/]")
+                return
+            self._do_load(slot)
+
+    def _do_save(self, slot: int) -> None:
+        status = self.query_one("#saveload-status", Static)
+        try:
+            self.app._save_to_slot(slot)  # type: ignore
+        except Exception as e:
+            status.update(f"[#cc4444]Save failed: {e}[/]")
+            return
+        status.update(f"[#44aa44]Saved to slot {slot}.[/]")
+        self._refresh_slots()
+        self.app.notify(f"Game saved to slot {slot}", severity="information")
+
+    def _do_load(self, slot: int) -> None:
+        # Dismiss the modal first; app method handles screen transitions.
+        self.dismiss()
+        self.app._load_from_slot(slot)  # type: ignore
+
+    @on(Button.Pressed, "#saveload-back")
+    def go_back(self) -> None:
+        self.dismiss()
+
+    def action_close(self) -> None:
         self.dismiss()
