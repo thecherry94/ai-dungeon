@@ -10,7 +10,7 @@ from typing import Optional
 
 from schemas import (
     Action, ActionResult, ActionType, CombatAction, GameState, Item,
-    ItemType, NPC, PlayerState, Room, Stats, StatusEffect,
+    ItemType, NPC, PlayerState, Room, Stats, StatusEffect, WorldFact,
 )
 
 
@@ -41,6 +41,7 @@ class GameEngine:
         npcs: dict[str, NPC],
         start_room: str,
         starting_items: list[str] | None = None,
+        world_facts: dict[str, WorldFact] | None = None,
     ) -> GameState:
         max_hp = 20 + stats.modifier("constitution") * 4
         player = PlayerState(
@@ -57,6 +58,7 @@ class GameEngine:
             rooms=rooms,
             items=items,
             npcs=npcs,
+            world_facts=world_facts or {},
             seed=self.seed,
         )
         if start_room in self.state.rooms:
@@ -251,6 +253,7 @@ class GameEngine:
             ActionType.SEARCH: self._handle_search,
             ActionType.REST: self._handle_rest,
             ActionType.INVENTORY: self._handle_inventory,
+            ActionType.TALK: self._handle_talk,
         }
         handler = handlers.get(action.action_type)
         if handler:
@@ -621,6 +624,135 @@ class GameEngine:
             result["lore"] = True
 
         return result
+
+    # ------------------------------------------------------------------
+    # NPC dialogue (wiki-driven, voiced via narrator.respond_as_npc)
+    # ------------------------------------------------------------------
+
+    def _handle_talk(self, action: Action) -> ActionResult:
+        """TALK action: enters dialogue mode for the targeted NPC.
+
+        The actual conversation runs in the UI's `DialogueScreen` modal,
+        which calls back into `query_npc_dialogue` and `mark_facts_told`
+        between LLM calls. This handler just produces the entry-point
+        ActionResult and lets the existing turn-tick run once for the
+        whole conversation (TALK + N questions = 1 game turn).
+        """
+        assert self.state
+        if not action.target:
+            return ActionResult(action=action, success=False, message="No NPC specified.")
+        npc = self.state.npcs.get(action.target)
+        if not npc:
+            return ActionResult(
+                action=action, success=False,
+                message=f"There's no one called {action.target!r} here.",
+            )
+        if npc.hostile:
+            return ActionResult(
+                action=action, success=False,
+                message=f"{npc.name} won't speak with you.",
+            )
+        return ActionResult(
+            action=action,
+            success=True,
+            message=f"You begin speaking with {npc.name}.",
+            details={"dialogue_mode": True, "npc_id": npc.id},
+        )
+
+    def query_npc_dialogue(
+        self,
+        npc_id: str,
+        candidate_facts: list[dict],
+    ) -> dict:
+        """Filter wiki candidates by what `npc_id` plausibly knows.
+
+        Pure read: does NOT advance state, does NOT touch turn_number,
+        does NOT modify the NPC. Used by the UI inside the dialogue modal
+        between LLM calls. Each question the player asks calls this once
+        with the wiki search results as `candidate_facts`.
+
+        Returns:
+            {
+                "npc": NPC,                                  # the npc object
+                "filtered_facts": list[dict],                # candidates this NPC knows
+                "told_summary": list[str],                   # already-told fact IDs
+                                                              # intersected with filtered_facts
+                "disposition_word": "wary"|"neutral"|"friendly",
+            }
+            or {"error": "..."} on bad input.
+
+        `told_summary` is intersected with `filtered_facts` so the prompt
+        budget stays bounded regardless of how many facts the NPC has
+        revealed in past turns.
+        """
+        assert self.state
+        npc = self.state.npcs.get(npc_id)
+        if not npc:
+            return {"error": f"NPC {npc_id!r} not found"}
+        if npc.hostile:
+            return {"error": f"{npc.name} won't speak with you."}
+
+        filtered = [f for f in candidate_facts if self._npc_knows(f, npc)]
+
+        # Intersection only — don't dump the entire told_player set into the prompt.
+        candidate_ids = {f["id"] for f in filtered}
+        told_summary = sorted(npc.told_player & candidate_ids)
+
+        return {
+            "npc": npc,
+            "filtered_facts": filtered,
+            "told_summary": told_summary,
+            "disposition_word": self._disposition_word(npc.disposition),
+        }
+
+    def mark_facts_told(self, npc_id: str, fact_ids: list[str]) -> None:
+        """Record that `npc_id` revealed `fact_ids` in the current dialogue turn.
+
+        Updates `npc.told_player` (deduped via set semantics) and sets the
+        global `WorldFact.discovered` flag for future event/quest gating.
+        Silently drops fact IDs that don't exist in `world_facts` — the LLM
+        may hallucinate IDs in its USED tail and we just ignore them.
+        """
+        assert self.state
+        npc = self.state.npcs.get(npc_id)
+        if not npc:
+            return
+        for fid in fact_ids:
+            if fid in self.state.world_facts:
+                self.state.world_facts[fid].discovered = True
+                npc.told_player.add(fid)
+
+    def _npc_knows(self, fact_meta: dict, npc: NPC) -> bool:
+        """Two-tier knowledge filter for NPC dialogue.
+
+        - Explicit override: if `fact.id` is in `npc.known_fact_ids`, the NPC
+          always knows it (bypasses tag intersection and disposition gate).
+        - Tag intersection: if `audience_tags` is empty, the fact is common
+          knowledge and passes. Otherwise it requires
+          `audience_tags ∩ npc.knowledge_tags` to be non-empty.
+        - Disposition gate: friendly NPCs (>= 30) share all importance levels.
+          Neutral NPCs (< 30) share only common-tier facts (importance ≤ 3).
+
+        Hostile NPCs never reach this method — they're filtered out at TALK time.
+        """
+        if fact_meta["id"] in npc.known_fact_ids:
+            return True
+        audience = fact_meta.get("audience_tags", [])
+        if audience and not (set(audience) & set(npc.knowledge_tags)):
+            return False
+        importance = fact_meta.get("importance", 3)
+        if npc.disposition >= 30:
+            return True
+        return importance <= 3
+
+    def _disposition_word(self, d: int) -> str:
+        """Map a disposition int (-100..+100) to a word for the LLM prompt
+        and the dialogue UI header."""
+        if d < 0:
+            return "wary"
+        if d < 30:
+            return "neutral"
+        return "friendly"
 
     # ------------------------------------------------------------------
     # Serialization

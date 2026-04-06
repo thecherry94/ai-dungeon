@@ -769,3 +769,102 @@ class SaveLoadScreen(ModalScreen):
 
     def action_close(self) -> None:
         self.dismiss()
+
+
+# ---------------------------------------------------------------------------
+# Dialogue Modal — NPC conversation
+# ---------------------------------------------------------------------------
+
+
+class DialogueScreen(ModalScreen):
+    """Modal multi-turn NPC conversation.
+
+    One TALK action opens this modal. The player can ask multiple questions
+    in sequence — each question costs 0 game turns (the TALK action that
+    opened the modal already ticked the engine clock once for the whole
+    conversation). Esc or the "Leave conversation" button dismisses.
+
+    The modal's input drives a single async LLM call per question via the
+    app's `handle_dialogue_question` method. While the LLM is in flight the
+    input is disabled and a loading indicator appears in the conversation
+    log; on response, the input is re-enabled and refocused for the next
+    question.
+
+    Designed to NOT crash if the LLM is unavailable — `respond_as_npc`
+    falls back to a hand-authored canned shrug per disposition tier.
+    """
+
+    def __init__(self, npc_id: str, npc_name: str, disposition_word: str) -> None:
+        super().__init__()
+        self.npc_id = npc_id
+        self.npc_name = npc_name
+        self.disposition_word = disposition_word
+        self._loading = False
+
+    def compose(self) -> ComposeResult:
+        with Container(id="dialogue-modal"):
+            with Container(id="dialogue-container"):
+                yield Static(
+                    f"⚱ Speaking with [b]{self.npc_name}[/] [#888]({self.disposition_word})[/] ⚱",
+                    id="dialogue-title",
+                )
+                yield RichLog(id="dialogue-log", wrap=True, markup=True, auto_scroll=True)
+                yield Input(
+                    placeholder=f"Ask {self.npc_name} something... (Esc to leave)",
+                    id="dialogue-input",
+                )
+                yield Button("Leave conversation [Esc]", id="dialogue-leave", classes="dlg-btn")
+
+    def on_mount(self) -> None:
+        log = self.query_one("#dialogue-log", RichLog)
+        log.write(f"[#888888]You approach {self.npc_name}.[/]")
+        log.write(f"[#666666]({self.npc_name} watches you.)[/]")
+        self.query_one("#dialogue-input", Input).focus()
+
+    @on(Input.Submitted, "#dialogue-input")
+    def on_question(self, event: Input.Submitted) -> None:
+        question = event.value.strip()
+        if not question or self._loading:
+            return
+        event.input.clear()
+        self._loading = True
+        log = self.query_one("#dialogue-log", RichLog)
+        log.write(f"[#c4a44a]> {question}[/]")
+        log.write(f"[#555555]  ({self.npc_name} thinks...)[/]")
+        # Disable input while LLM call is in flight to prevent double-submit
+        input_widget = self.query_one("#dialogue-input", Input)
+        input_widget.disabled = True
+        # Run the LLM call in a worker thread so the modal doesn't freeze
+        self.run_worker(
+            lambda: self._fetch_response_sync(question),
+            thread=True,
+            exclusive=True,
+        )
+
+    def _fetch_response_sync(self, question: str) -> None:
+        """Worker-thread body. Calls the app's dialogue handler (sync) and
+        schedules the UI update on the main thread via call_from_thread."""
+        try:
+            response = self.app.handle_dialogue_question(self.npc_id, question)  # type: ignore
+        except Exception as e:
+            response = f"({self.npc_name} stares at you. Something went wrong: {e})"
+        self.app.call_from_thread(self._show_response, response)
+
+    def _show_response(self, response: str) -> None:
+        """Main-thread callback: append the NPC response and re-enable input."""
+        log = self.query_one("#dialogue-log", RichLog)
+        log.write(f"[#dde8ee]{self.npc_name}:[/] {response}")
+        self._loading = False
+        input_widget = self.query_one("#dialogue-input", Input)
+        input_widget.disabled = False
+        input_widget.focus()
+
+    @on(Button.Pressed, "#dialogue-leave")
+    def leave_conversation(self) -> None:
+        self.dismiss()
+
+    def key_escape(self) -> None:
+        # Don't bail out mid-LLM-call — let the response land first.
+        if self._loading:
+            return
+        self.dismiss()

@@ -1,0 +1,182 @@
+[
+  {
+    "id": "fact_dungeon_origin",
+    "subject": "the catacombs",
+    "category": "history",
+    "text": "These catacombs were a resting place for the priests of the Sun Lord, sealed during the Long Eclipse three centuries past. No light has touched the inner chambers since.",
+    "aliases": ["catacombs", "tombs", "sun lord", "long eclipse"],
+    "audience_tags": ["scholar", "history"],
+    "importance": 3
+  },
+  {
+    "id": "fact_order_fell",
+    "subject": "the order",
+    "category": "history",
+    "text": "The Order of the Sun Lord was betrayed from within. Only one survived to bear witness. The rest lie sealed below.",
+    "aliases": ["order", "betrayal", "priests"],
+    "audience_tags": ["scholar", "history", "hermit_self"],
+    "importance": 4
+  },
+  {
+    "id": "fact_hermit_years",
+    "subject": "old hermit",
+    "category": "person",
+    "text": "I have lived in this place for forty years, since the Order fell. I do not speak of why I stayed.",
+    "aliases": ["hermit", "old man", "wanderer"],
+    "audience_tags": ["hermit_self"],
+    "importance": 2
+  },
+  {
+    "id": "fact_hermit_was_priest",
+    "subject": "old hermit",
+    "category": "person",
+    "text": "I once wore the white robes of the Sun Lord. I was the youngest novice. I am the only one who walked out.",
+    "aliases": ["hermit", "priest", "novice", "robes"],
+    "audience_tags": ["hermit_self"],
+    "importance": 5
+  },
+  {
+    "id": "fact_rusty_key",
+    "subject": "rusty key",
+    "category": "item_lore",
+    "text": "The rusted iron key fits the old armory door. The last guardsman dropped it just inside the entrance hall before the others sealed him out.",
+    "aliases": ["rusty key", "armory key", "iron key", "guardsman key"],
+    "audience_tags": ["scout", "veteran", "hermit_self"],
+    "importance": 4
+  },
+  {
+    "id": "fact_armory_contents",
+    "subject": "old armory",
+    "category": "location",
+    "text": "The old armory is mostly looted, but a few pieces survived. Take the longsword over the dagger if you can carry the weight.",
+    "aliases": ["armory", "weapons", "longsword"],
+    "audience_tags": ["veteran", "scout"],
+    "importance": 3
+  },
+  {
+    "id": "fact_shrine_curse",
+    "subject": "defiled shrine",
+    "category": "location",
+    "text": "The shrine was defiled in a single night. Whatever performed the rite still walks the chamber. I have heard its bones drag across the stone after midnight.",
+    "aliases": ["shrine", "altar", "defiled", "rite"],
+    "audience_tags": ["shrine", "scholar", "hermit_self"],
+    "importance": 4
+  },
+  {
+    "id": "fact_shrine_warning",
+    "subject": "defiled shrine",
+    "category": "rumor",
+    "text": "Do not pray at the altar. Do not even speak near it. It listens for names.",
+    "aliases": ["shrine", "altar", "pray", "names"],
+    "audience_tags": ["shrine", "scholar"],
+    "importance": 5
+  },
+  {
+    "id": "fact_skeletal_guardian",
+    "subject": "skeletal guardian",
+    "category": "person",
+    "text": "The thing in the shrine was a paladin once. He swore an oath to a god whose name has been forgotten. The oath outlived him.",
+    "aliases": ["skeletal guardian", "skeleton", "guardian", "paladin"],
+    "audience_tags": ["shrine", "scholar", "history"],
+    "importance": 4
+  },
+  {
+    "id": "fact_dark_corridor_water",
+    "subject": "dark corridor",
+    "category": "location",
+    "text": "The dark corridor floods sometimes. The water comes from somewhere deeper. Listen for the dripping if you want to know how high it has risen.",
+    "aliases": ["corridor", "water", "dripping"],
+    "audience_tags": ["scout", "veteran"],
+    "importance": 2
+  },
+  {
+    "id": "fact_hidden_tunnel",
+    "subject": "hidden tunnel",
+    "category": "location",
+    "text": "There is a way west from the dark corridor that the masons did not draw on the maps. Search the rubble where the wall sounds hollow.",
+    "aliases": ["hidden tunnel", "secret passage", "rubble", "collapsed tunnel"],
+    "audience_tags": ["scout"],
+    "importance": 5
+  },
+  {
+    "id": "fact_collapsed_tunnel_loot",
+    "subject": "collapsed tunnel",
+    "category": "item_lore",
+    "text": "Someone left an antidote in the rubble. I do not know who. I do not know what they were running from.",
+    "aliases": ["antidote", "collapsed tunnel", "rubble"],
+    "audience_tags": ["scout", "veteran"],
+    "importance": 3
+  },
+  {
+    "id": "fact_rat_swarm",
+    "subject": "rat swarm",
+    "category": "rumor",
+    "text": "The rats are not natural. Something below feeds them. They scatter only from fire.",
+    "aliases": ["rats", "swarm", "vermin", "fire"],
+    "audience_tags": ["veteran", "scout"],
+    "importance": 3
+  },
+  {
+    "id": "fact_pilgrim_oath",
+    "subject": "scarred pilgrim",
+    "category": "person",
+    "text": "I came here to die honestly. I have not earned that yet. So I sit, and I wait, and I count the bones.",
+    "aliases": ["pilgrim", "scarred woman", "blue cloak"],
+    "audience_tags": ["pilgrim_self"],
+    "importance": 3
+  },
+  {
+    "id": "fact_pilgrim_battle",
+    "subject": "scarred pilgrim",
+    "category": "person",
+    "text": "I led a hundred at the Bridge of Asher. I led twelve out. The scar is the smallest thing I brought back.",
+    "aliases": ["pilgrim", "bridge of asher", "asher", "battle"],
+    "audience_tags": ["pilgrim_self", "battle", "veteran"],
+    "importance": 4
+  },
+  {
+    "id": "fact_crypt_silence",
+    "subject": "ancient crypt",
+    "category": "location",
+    "text": "The crypt is the deepest room in this place. Something watches from between the tombs. Do not run if it speaks to you.",
+    "aliases": ["crypt", "tombs", "sarcophagi", "deepest"],
+    "audience_tags": ["crypt", "veteran"],
+    "importance": 5
+  },
+  {
+    "id": "fact_crypt_advice",
+    "subject": "ancient crypt",
+    "category": "rumor",
+    "text": "If you must enter the crypt, carry iron and salt. Leave gold behind. The thing inside collects gold.",
+    "aliases": ["crypt", "iron", "salt", "gold"],
+    "audience_tags": ["crypt", "veteran", "scout"],
+    "importance": 4
+  },
+  {
+    "id": "fact_long_eclipse",
+    "subject": "long eclipse",
+    "category": "history",
+    "text": "The Long Eclipse lasted three years. The Sun Lord did not rise. We learned to do without.",
+    "aliases": ["eclipse", "sun lord", "darkness", "three years"],
+    "audience_tags": ["scholar", "history"],
+    "importance": 3
+  },
+  {
+    "id": "fact_world_above",
+    "subject": "the world above",
+    "category": "rumor",
+    "text": "The world above does not remember this place. Even the cartographers have forgotten it. That is its only mercy.",
+    "aliases": ["world above", "surface", "maps", "cartographers"],
+    "audience_tags": ["scholar", "veteran"],
+    "importance": 2
+  },
+  {
+    "id": "fact_player_advice",
+    "subject": "advice",
+    "category": "rumor",
+    "text": "Do not waste your strength on what does not bleed. Some things in here are wounds, not enemies.",
+    "aliases": ["advice", "warning", "enemies"],
+    "audience_tags": [],
+    "importance": 1
+  }
+]

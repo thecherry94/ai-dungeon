@@ -8,8 +8,9 @@
       {"direction": "east", "target_room_id": "armory", "locked": true, "key_item_id": "rusty_key"}
     ],
     "event_pool_tags": ["dungeon", "stone"],
+    "npcs": ["old_hermit"],
     "items_on_ground": ["rusty_key"],
-    "description_prompt": "A crumbling stone hall lit by guttering torches. Dust motes drift through stale air. The walls bear faded murals of forgotten kings."
+    "description_prompt": "A crumbling stone hall lit by guttering torches. Dust motes drift through stale air. The walls bear faded murals of forgotten kings. An old hermit sits cross-legged against the far wall, watching you."
   },
   {
     "id": "dark_corridor",
@@ -56,7 +57,8 @@
       {"direction": "west", "target_room_id": "shrine"}
     ],
     "event_pool_tags": ["dungeon", "dark", "undead"],
-    "description_prompt": "Row upon row of stone sarcophagi fill this vast chamber. The silence is absolute and oppressive. Something watches from the darkness between the tombs."
+    "npcs": ["scarred_pilgrim"],
+    "description_prompt": "Row upon row of stone sarcophagi fill this vast chamber. The silence is absolute and oppressive. A scarred woman in a faded blue cloak rests against one of the tombs, her sword across her knees."
   },
   {
     "id": "collapsed_tunnel",

@@ -18,10 +18,12 @@ from schemas import (
 )
 from seeder import Seeder
 from ui.screens import (
-    CharacterCreationScreen, GameOverScreen, GameScreen, InventoryScreen,
-    LoadingScreen, SaveLoadScreen, SettingsScreen, TitleScreen, _load_settings,
+    CharacterCreationScreen, DialogueScreen, GameOverScreen, GameScreen,
+    InventoryScreen, LoadingScreen, SaveLoadScreen, SettingsScreen,
+    TitleScreen, _load_settings,
 )
 from ui.widgets import ActionPanel, NarrativeLog, PerfMonitor, StatsBar
+from wiki import WikiStore
 from world import WorldManager
 
 DATA_DIR = Path(__file__).parent.parent / "data"
@@ -40,6 +42,7 @@ class GameApp(App):
         self.event_engine: EventEngine | None = None
         self.narrator: Narrator | None = None
         self.seeder: Seeder | None = None
+        self.wiki: WikiStore | None = None
         self.current_actions: list[Action] = []
         self._pending_name: str = ""
         self._pending_stats: Stats | None = None
@@ -65,10 +68,13 @@ class GameApp(App):
         self.run_worker(self._generate_world, thread=True)
 
     def _init_runtime_services(self) -> None:
-        """Initialize narrator, seeder, and event_engine from current engine.
+        """Initialize narrator, seeder, event_engine, and wiki from current engine.
 
         Precondition: self.engine exists (state may or may not be loaded).
         Called by both _generate_world (new game) and _load_from_slot (load).
+        Note: WikiStore is created EMPTY here; it must be populated from
+        engine.state.world_facts via `_post_world_setup` after new_game/load
+        actually fills the state.
         """
         assert self.engine
         config = _load_settings()
@@ -76,6 +82,20 @@ class GameApp(App):
         self.narrator.on_llm_call = self._on_llm_call
         self.seeder = Seeder(self.narrator)
         self.event_engine = EventEngine(self.engine.rng)
+        self.wiki = WikiStore()  # empty until _post_world_setup populates it
+
+    def _post_world_setup(self) -> None:
+        """Run after `engine.state` is populated (new game OR load).
+
+        Currently rebuilds the in-memory wiki index from `state.world_facts`.
+        Future runtime fact additions (e.g., Phase B authoring) should also
+        re-call this hook so the index stays in sync.
+
+        Both `_finish_world_gen` and `_load_from_slot` call this — they're
+        the only two paths that populate `engine.state`.
+        """
+        if self.engine and self.engine.state and self.wiki:
+            self.wiki.load(self.engine.state.world_facts)
 
     def _generate_world(self) -> None:
         """Worker: generate dungeon via LLM, then switch to game screen."""
@@ -177,6 +197,7 @@ class GameApp(App):
         wm.load_rooms(DATA_DIR / "rooms")
         wm.load_items(DATA_DIR / "items")
         wm.load_npcs(DATA_DIR / "npcs")
+        wm.load_world_facts(DATA_DIR / "wiki")  # NEW: hand-authored seed wiki
 
         assert self.engine and self._pending_stats
         self.engine.new_game(
@@ -187,6 +208,7 @@ class GameApp(App):
             npcs=wm.npcs,
             start_room="entrance_hall",
             starting_items=["rusty_dagger"],
+            world_facts=wm.world_facts,
         )
         self.engine.state.player.equipped_weapon = "rusty_dagger"
 
@@ -205,6 +227,7 @@ class GameApp(App):
 
     def _finish_world_gen(self) -> None:
         """Switch from loading screen to game screen."""
+        self._post_world_setup()  # populate wiki from engine.state.world_facts
         self.pop_screen()  # remove loading screen
         game_screen = GameScreen()
         self.push_screen(game_screen)
@@ -242,6 +265,7 @@ class GameApp(App):
             self.engine = None
             return
         self._init_runtime_services()
+        self._post_world_setup()  # populate wiki from loaded state.world_facts
         self.push_screen(GameScreen())
 
     # ------------------------------------------------------------------
@@ -462,6 +486,16 @@ class GameApp(App):
 
         # Process regular action
         result = self.engine.process_action(action)
+
+        # NPC dialogue mode: open the modal and skip the rest of the
+        # post-action machinery (no event tick, no auto-combat scan).
+        # The TALK action already advanced the turn in process_action;
+        # subsequent questions inside the modal cost zero turns.
+        if result.success and result.details and result.details.get("dialogue_mode"):
+            log.narrate_success(result.message)
+            log.narrate("")
+            self._open_dialogue_modal(result.details["npc_id"])
+            return
 
         if result.success:
             log.narrate_success(result.message)
@@ -721,6 +755,63 @@ class GameApp(App):
                     "status": status,
                 })
         self.push_screen(InventoryScreen(items_data))
+
+    # ------------------------------------------------------------------
+    # NPC dialogue
+    # ------------------------------------------------------------------
+
+    def _open_dialogue_modal(self, npc_id: str) -> None:
+        """Push the DialogueScreen for the given NPC.
+
+        Looks up disposition_word via a zero-candidate query so the modal
+        header has the right tone label. The modal owns its own input and
+        runs LLM calls in worker threads via `handle_dialogue_question`.
+        """
+        assert self.engine and self.engine.state
+        npc = self.engine.state.npcs.get(npc_id)
+        if not npc:
+            self.notify(f"NPC {npc_id} not found.", severity="error")
+            return
+        info = self.engine.query_npc_dialogue(npc_id, [])
+        disposition_word = info.get("disposition_word", "neutral")
+        self.push_screen(DialogueScreen(
+            npc_id=npc_id,
+            npc_name=npc.name,
+            disposition_word=disposition_word,
+        ))
+
+    def handle_dialogue_question(self, npc_id: str, question: str) -> str:
+        """Synchronous orchestrator for one dialogue turn.
+
+        Called from `DialogueScreen._fetch_response_sync` (worker thread).
+        Performs:
+            1. WikiStore search → top-K candidate facts
+            2. engine.query_npc_dialogue → filter by NPC knowledge
+            3. narrator.respond_as_npc → LLM call (with persona override)
+            4. engine.mark_facts_told → record what the NPC revealed
+        Returns the NPC's response string.
+
+        Errors are returned as in-character text rather than raised, so the
+        modal never crashes mid-conversation.
+        """
+        if not (self.engine and self.engine.state and self.wiki and self.narrator):
+            return "(The world is silent. Something is missing.)"
+
+        candidates = self.wiki.search(question, k=8)
+        info = self.engine.query_npc_dialogue(npc_id, candidates)
+        if "error" in info:
+            return info["error"]
+
+        response, used_ids = self.narrator.respond_as_npc(
+            npc=info["npc"],
+            player_text=question,
+            candidate_facts=info["filtered_facts"],
+            told_summary=info["told_summary"],
+            disposition_word=info["disposition_word"],
+        )
+        if used_ids:
+            self.engine.mark_facts_told(npc_id, used_ids)
+        return response
 
     # ------------------------------------------------------------------
     # Performance monitoring

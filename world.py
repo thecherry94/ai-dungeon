@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from schemas import Exit, Item, NPC, Room
+from schemas import Exit, Item, NPC, Room, WorldFact
 
 
 class WorldManager:
@@ -15,6 +15,7 @@ class WorldManager:
         self.rooms: dict[str, Room] = {}
         self.items: dict[str, Item] = {}
         self.npcs: dict[str, NPC] = {}
+        self.world_facts: dict[str, WorldFact] = {}
 
     # ------------------------------------------------------------------
     # Loading
@@ -28,6 +29,15 @@ class WorldManager:
 
     def load_npcs(self, data_dir: str | Path) -> dict[str, NPC]:
         return self._load_entities(data_dir, NPC, self.npcs)
+
+    def load_world_facts(self, data_dir: str | Path) -> dict[str, WorldFact]:
+        """Load all *.json files in `data_dir` as WorldFact entries.
+
+        Each file should be a JSON list (or single object) of WorldFact-shaped
+        dicts. Used by the static-fallback path in `ui/app.py:_fallback_static_world`
+        to seed the in-game wiki for the test dungeon.
+        """
+        return self._load_entities(data_dir, WorldFact, self.world_facts)
 
     def _load_entities(self, data_dir: str | Path, model_cls: type, store: dict) -> dict:
         data_dir = Path(data_dir)

@@ -102,6 +102,57 @@ Turn-based tactical combat with initiative and action economy:
 - **Loot:** Rolled from NPC loot tables on death (per-item drop chance).
 - **Full round processing:** All combatants act each round in initiative order. Combat ends on all enemies dead (victory), player dead (defeat), or successful flee.
 
+### NPC Dialogue & In-Game Wiki (v1)
+
+NPCs speak in their own voice from a queryable knowledge base ("wiki") of canonical world facts. The architecture follows the project's core principle: **the engine owns state, the LLM is the voice**. Facts live as engine state; the LLM rephrases retrieved facts in the NPC's voice.
+
+**Storage layer (`wiki.py`)**
+- `WikiStore` wraps SQLite FTS5 (Python stdlib, zero new dependencies). At 50–300 facts per game, vector search is two orders of magnitude below where it pays off — keyword search with porter stemming is faster and debuggable.
+- In-memory `:memory:` SQLite database, rebuilt at session start from `GameState.world_facts` via `GameApp._post_world_setup`.
+- BM25 column weights: subject ×5, aliases ×3, text ×1. Each query term is wrapped in double quotes individually so player-typed FTS5 reserved keywords (`AND`, `OR`, `NOT`, `NEAR`) become literal strings rather than operators.
+- `search(query, k=8)` returns the top-K candidates by BM25 score, leaving knowledge filtering to the engine.
+- Escape hatch: `sqlite-vec` is a known upgrade path if quality ever falls short — same `.db` file format, just adds an embedding column.
+
+**Schema additions (`schemas.py`)**
+- `WorldFact`: id, subject, category, text, aliases, audience_tags, importance, discovered. Lives on `GameState.world_facts: dict[str, WorldFact]`.
+- `NPC` gains five dialogue fields with safe defaults: `voice` (1-line persona for the LLM), `knowledge_tags` (intersected with fact `audience_tags`), `known_fact_ids` (explicit override), `told_player: set[str]` (per-NPC bounded set of revealed facts), `disposition` (-100..+100, currently fixed at NPC creation).
+
+**Engine layer (`engine.py`)**
+- `_handle_talk` is the TALK action handler. Returns an `ActionResult` with `details={"dialogue_mode": True, "npc_id": ...}`. The existing turn-tick / status-effect / cooldown machinery runs once per TALK, regardless of how many questions follow inside the modal.
+- `query_npc_dialogue(npc_id, candidate_facts)` is a **read-only query** (does NOT advance state). Filters candidates by NPC knowledge and returns `{npc, filtered_facts, told_summary, disposition_word}`.
+- `_npc_knows` is a two-tier filter: explicit `known_fact_ids` override → tag intersection (empty audience = common knowledge) → disposition gate (`< 30 → importance ≤ 3`, `>= 30 → all`).
+- `mark_facts_told(npc_id, fact_ids)` records what the NPC revealed (set semantics). Silently drops hallucinated IDs from the LLM. Sets the global `WorldFact.discovered` flag for future event/quest gating.
+- `_disposition_word` maps disposition int → `"wary" / "neutral" / "friendly"` for the prompt and modal header.
+- `told_summary` returned from `query_npc_dialogue` is the **intersection** of `told_player` with the current candidates — prompt budget stays bounded regardless of conversation length.
+
+**Narrator layer (`narrator.respond_as_npc`)**
+- One LLM call per question. Pattern C from the design: the model sees pre-filtered candidate facts and is told to use only the ones that actually answer the question, then speak in first person.
+- Critically passes its own `system=` prompt that explicitly overrides the DM persona file's "second person, present tense" rule. Without this, the persona file would force DM-narration framing instead of first-person NPC speech.
+- Passes `add_to_history=False` to `_call_text` so dialogue lines don't pollute the global anti-repeat history (which is for room/event narration).
+- `_parse_used_tail` extracts a `USED: id1, id2` tail (mirroring the existing `[SECRET:id]` pattern). Tolerant of missing tail, `USED: none`, comma- or space-separated, trailing junk.
+- Hand-authored canned shrug fallbacks (per disposition tier) for the LLM-unavailable case AND the no-candidates-after-filtering case.
+- **Validated against real LLM (xiaomi/mimo-v2-flash via OpenRouter)** — the persona override works, voice consistency is preserved (the model picked up "wanderer" from the voice line unprompted), and the USED tail contract holds. See `tests/test_persona_override.py` (slow test).
+
+**UI layer (`ui/screens.py`, `ui/app.py`)**
+- `DialogueScreen(ModalScreen)` is a multi-turn modal that owns its own input. The player enters via the existing "Talk to {npc}" action and can ask multiple questions in sequence — each question is a separate LLM call but the **whole conversation costs exactly one game turn** (the TALK action ticks the engine clock once).
+- The modal shows the NPC name + disposition word in the header, scrolls a Q/A history, runs LLM calls in a worker thread (`run_worker(thread=True)`) so it doesn't freeze, and disables the input while a call is in flight. Esc or "Leave conversation" dismisses.
+- `GameApp.handle_dialogue_question(npc_id, question)` is the synchronous orchestrator called from the modal's worker thread: WikiStore.search → engine.query_npc_dialogue → narrator.respond_as_npc → engine.mark_facts_told.
+- `GameApp._post_world_setup()` is a new lifecycle hook that runs after `engine.state` is populated (called from BOTH `_finish_world_gen` and `_load_from_slot`). Rebuilds the WikiStore from `state.world_facts`.
+
+**Hand-authored content (`data/wiki/seed_facts.json`)**
+- 20 facts about the test dungeon: dungeon history, both friendly NPCs' backstories, item lore, location warnings, common-knowledge advice. Loaded into the static fallback dungeon by `WorldManager.load_world_facts`.
+- The two friendly NPCs in the test dungeon have **disjoint** `knowledge_tags` so the filter is exercisable end-to-end:
+  - `old_hermit`: `["scholar", "hermit_self", "history", "shrine"]`, disposition 10 (neutral)
+  - `scarred_pilgrim`: `["veteran", "scout", "battle", "crypt", "pilgrim_self"]`, disposition 0 (neutral)
+- Self-knowledge uses NPC-specific audience tags (`hermit_self`, `pilgrim_self`) so each NPC knows their own self-facts without dragging in the other NPC's selves. This was a content fix discovered by the e2e tests.
+- Test dungeon edits: `old_hermit` placed in `entrance_hall` (start room — discoverable in 2 seconds), `scarred_pilgrim` placed in `crypt` (deeper room — exercises movement + dialogue).
+
+**Limitations / scoped out for v1**
+- Fact authoring: v1 ships hand-authored seed facts only. LLM-generated dungeons get an empty wiki, which means the dialogue feature is silent there. This is acceptable for v1; the fallback test dungeon exercises the full feature.
+- v1.1 prerequisite: `data/templates/room_detail.txt` is hardcoded for hostile NPCs (`GeneratedNPC.hostile` defaults to `True`), so even if v1 facts existed in LLM dungeons there'd be no friendly NPCs to talk to. Flipping this is a separate change.
+- NPC persona depth beyond a single `voice` field — mood, idiom packs, persona consistency across sessions.
+- Multi-NPC conversations, NPC lying, disposition shifts from gameplay, event/cascade integration (the `WorldFact.discovered` field exists but no v1 event reads it), cross-run NPC memory.
+
 ### Room Secrets
 
 Hidden discoverables in rooms, found through free-text interaction:
@@ -136,6 +187,8 @@ Three manual save slots with a modal UI:
 - **RNG:** `random.Random(seed)` for deterministic replayability
 - **GPU Monitoring:** pynvml (optional, for F3 performance overlay)
 - **HTTP:** httpx (for OpenRouter API calls)
+- **In-game wiki storage:** SQLite FTS5 (Python stdlib, zero new deps) — see `wiki.py`
+- **Test framework:** pytest 9.0.2 + pytest-asyncio 1.3.0. Test layout: `tests/` subdirectory with `pytest.ini` at project root configuring `pythonpath=.`, `testpaths=tests`, and a `slow` marker that's deselected by default. LLM-dependent tests run with `pytest -m slow`.
 
 ## Project Structure
 
@@ -153,8 +206,17 @@ ai-dungeon/
 ├── narrator.py          # Narrator -- LLM wrapper (generation, narration, DM persona, anti-repetition)
 ├── seeder.py            # Seeder -- hybrid world gen (skeleton at start, room detail on-the-fly); validation retry loop
 ├── world_validator.py   # Topological validation for skeletons (deduplicate, repair, BFS reachability, pair-matched bidirectionality)
-├── test_world_validator.py  # Standalone test suite for world_validator (15 cases, no pytest dependency)
+├── wiki.py              # WikiStore -- in-memory SQLite FTS5 wrapper for the in-game NPC knowledge base
 ├── llm_backend.py       # LLMBackend protocol + OllamaBackend + OpenRouterBackend
+├── pytest.ini           # Pytest config (pythonpath=., testpaths=tests, slow marker)
+├── tests/               # Pytest test suite (81 fast cases + 2 slow LLM cases)
+│   ├── __init__.py
+│   ├── conftest.py      # Shared fixtures: project_root, sample_facts, fake_narrator, live_narrator
+│   ├── test_world_validator.py  # 15 cases for connectivity validation
+│   ├── test_wiki.py             # 27 cases for WikiStore + USED parsing + schema round-trip
+│   ├── test_engine_dialogue.py  # 22 cases for engine TALK / query / mark / disposition / save-load
+│   ├── test_dialogue_e2e.py     # 17 e2e cases against real data files
+│   └── test_persona_override.py # 2 slow LLM cases against OpenRouter (xiaomi/mimo-v2-flash)
 ├── ui/
 │   ├── app.py           # GameApp -- Textual App, bridges UI to engine + narrator; _init_runtime_services helper
 │   ├── screens.py       # TitleScreen, CharacterCreation, Settings, Loading, GameScreen, GameOver, InventoryScreen, SaveLoadScreen
@@ -166,6 +228,7 @@ ai-dungeon/
 │   ├── items/           # Hand-authored fallback items (starting_items.json)
 │   ├── npcs/            # Hand-authored fallback NPCs (test_npcs.json)
 │   ├── events/          # Hand-authored fallback events (test_events.json)
+│   ├── wiki/            # Hand-authored seed wiki for the test dungeon (seed_facts.json) -- 20 facts
 │   └── templates/       # DM persona (dm_persona.md), narration templates (*.txt), variety seeds
 ├── saves/               # Game state saves (JSON)
 └── knowledge/           # Textual library docs (local reference)
@@ -177,6 +240,7 @@ ai-dungeon/
 - **Narration prompts (runtime):** Raw text output, no JSON. Heavy context injection (location, player HP/condition, equipment, status effects, tension level). Narrow task. Variety seeds rotate sensory focus. Anti-repetition block feeds back recent narration excerpts.
 - **DM persona:** Loaded from `data/templates/dm_persona.md`. Dark fantasy tone, second person, present tense.
 - **Free-text handling:** Player free text goes to the narrator with room context, NPC names, and undiscovered secrets. The LLM responds in character. Secret triggers are parsed via `[SECRET:id]` tags at the end of responses.
+- **NPC dialogue (`respond_as_npc`):** When the player enters dialogue mode via the TALK action, each question goes to the narrator with the NPC's voice + a pre-filtered list of facts they know from the wiki. The narrator passes its OWN system prompt that explicitly overrides the DM persona's "second person, present tense" rule, so the LLM speaks AS the NPC in first person. The model writes a `USED: id1, id2` tail mirroring the `[SECRET:id]` pattern, and the engine marks those facts as told for that NPC.
 - **Combat narration:** Short atmospheric flavor lines after mechanical combat results (max 12 words for round flavor, max 60 tokens for individual combat narration).
 - **Never ask for multiple things in one call.** One call = one job.
 
@@ -184,7 +248,8 @@ ai-dungeon/
 
 - `Stats` -- Classic 6 ability scores (STR/DEX/CON/INT/WIS/CHA, range 3-18), D&D-style modifiers
 - `Item` -- Weapons (dice, damage type, bonuses), armor (AC bonus), consumables (HP, status cures/buffs), keys, misc
-- `NPC` -- Stats, HP, AC, equipped weapon, loot table, hostile flag
+- `NPC` -- Stats, HP, AC, equipped weapon, loot table, hostile flag, dialogue fields (`voice`, `knowledge_tags`, `known_fact_ids`, `told_player`, `disposition`)
+- `WorldFact` -- In-game wiki entry: id, subject, category, text, aliases, audience_tags, importance (1-5), discovered. Lives on `GameState.world_facts: dict[str, WorldFact]`.
 - `Room` -- Exits (directional, lockable, hideable), secrets, item/NPC placement, tags
 - `Event` -- Severity 1-5, prerequisites, consequences (HP delta, items, flags), cascade entries, cooldown
 - `CombatState` -- Combatant list sorted by initiative, round tracking, defend/AC bonus tracking
@@ -229,12 +294,15 @@ Key bindings: F3 (perf monitor), I (inventory), **S (save)**, Escape (quit).
 18. Save/Load: 3 manual slots. Save in-game via `S` hotkey, load from title screen. Roguelike convention: load is title-screen-only, not mid-game.
 19. Room narration caching: First visit calls LLM and caches result on the Room. Revisits skip the LLM entirely.
 20. World connectivity validation: Phase A skeletons are auto-repaired (missing reverse edges, deduplicated multi-direction exits) and validated for full reachability + bidirectionality. Failed validation retries the LLM call once with stronger feedback, then falls back to the hand-authored test dungeon.
+21. NPC dialogue v1: SQLite FTS5 wiki of canonical world facts (`wiki.py`), per-NPC knowledge filtering (`knowledge_tags` ∩ `audience_tags` + `known_fact_ids` override + 2-tier disposition gate), modal multi-turn `DialogueScreen`, single LLM call per question via `narrator.respond_as_npc` with explicit per-NPC system prompt overriding the DM persona's "second person, present tense" rule. The whole conversation costs exactly one game turn.
+22. Test framework: pytest 9.0.2 + pytest-asyncio 1.3.0. Tests live in `tests/` with `pytest.ini` at project root. `slow` marker (deselected by default) gates LLM-dependent tests. Run with `python -m pytest tests/ -q` or `pytest -m slow` for the LLM tests.
 
 ## Open Design Questions (Still Brainstorming)
 
 - Multi-run progression: roguelike unlocks across runs? Meta-progression?
 - Quest system: how structured should quests be? Flag-based triggers exist but no formal quest tracking.
-- NPC dialogue depth: currently free-text only, no dialogue trees or conversation memory. (Held for a deliberate design pass — disposition, memory, persistence, cascade interaction.)
+- **NPC dialogue v1.1+ depth** (v1 shipped — see settled #21): per-NPC personality voice depth beyond the `voice` field, multi-NPC conversations, NPC lying, gameplay-driven disposition shifts, cross-run memory, fact authoring (currently hand-authored seeds only — LLM-generated dungeons get an empty wiki).
+- v1.1 prerequisite for LLM dungeon dialogue: flip `GeneratedNPC.hostile` default to `False` and update `data/templates/room_detail.txt` so LLM-generated rooms can spawn friendly NPCs. Without this the v1 dialogue feature only exercises in the fallback test dungeon.
 - Locked-door key reachability: Phase A creates locked exits with `key_item_id=None` (functionally walls). Needs Phase B coordination so room detail places a key in a reachable room.
 - Balancing: item power, enemy difficulty scaling, event severity tuning.
 - Content variety: how many events/items/NPCs does the LLM need to generate to feel non-repetitive?

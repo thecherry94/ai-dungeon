@@ -50,6 +50,9 @@
     "tags": ["human", "friendly"],
     "hostile": false,
     "dialogue_pool_id": "hermit_dialogue",
+    "voice": "Speaks in slow, deliberate sentences. Calls strangers 'wanderer'. Knows much but volunteers little. Bitter about something he won't name.",
+    "knowledge_tags": ["scholar", "hermit_self", "history", "shrine"],
+    "disposition": 10,
     "stats": {
       "strength": 8,
       "dexterity": 10,
@@ -62,5 +65,26 @@
     "max_hp": 15,
     "ac": 10,
     "description_prompt": "A gaunt old man in tattered robes, his eyes sharp despite his frail appearance. He mutters to himself constantly."
+  },
+  {
+    "id": "scarred_pilgrim",
+    "name": "Scarred Pilgrim",
+    "tags": ["human", "friendly", "veteran"],
+    "hostile": false,
+    "voice": "Terse, soldier-like. Calls strangers 'friend' even when she means it as a warning. Has seen too much. Speaks in short clipped sentences.",
+    "knowledge_tags": ["veteran", "scout", "battle", "crypt", "pilgrim_self"],
+    "disposition": 0,
+    "stats": {
+      "strength": 14,
+      "dexterity": 12,
+      "constitution": 14,
+      "intelligence": 10,
+      "wisdom": 12,
+      "charisma": 10
+    },
+    "hp": 22,
+    "max_hp": 22,
+    "ac": 12,
+    "description_prompt": "A weathered woman in a faded blue cloak, a long scar running across her cheek. She rests against a sarcophagus, her sword at her side."
   }
 ]
