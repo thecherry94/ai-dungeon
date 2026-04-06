@@ -577,17 +577,21 @@ class GameEngine:
         if not secret:
             return {"found": False}
 
-        # Optional stat check
+        # Optional stat check (with defensive validation)
         if secret.stat_check:
-            roll, passed = self.stat_check(secret.stat_check, secret.stat_dc)
-            if not passed:
-                return {
-                    "found": False,
-                    "stat_failed": True,
-                    "stat": secret.stat_check,
-                    "roll": roll,
-                    "dc": secret.stat_dc,
-                }
+            if secret.stat_check not in Stats.VALID_STATS:
+                # Invalid stat slipped through — skip the check rather than crash
+                pass
+            else:
+                roll, passed = self.stat_check(secret.stat_check, secret.stat_dc)
+                if not passed:
+                    return {
+                        "found": False,
+                        "stat_failed": True,
+                        "stat": secret.stat_check,
+                        "roll": roll,
+                        "dc": secret.stat_dc,
+                    }
 
         secret.discovered = True
         result: dict = {"found": True, "reward_type": secret.reward_type, "narration": secret.discovery_narration}
@@ -609,6 +613,12 @@ class GameEngine:
                 if exit_.direction == secret.reward_exit_direction and exit_.hidden:
                     exit_.hidden = False
                     result["revealed_exit"] = exit_.direction
+
+        if secret.reward_type == "lore":
+            lore_flag = f"lore_{secret.id}"
+            self.state.player.flags.add(lore_flag)
+            result["flag"] = lore_flag
+            result["lore"] = True
 
         return result
 

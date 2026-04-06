@@ -258,17 +258,71 @@ class Seeder:
             cooldown=max(3, min(15, gen.cooldown)),
         )
 
+    # Common LLM stat name variations → canonical stat names
+    _STAT_ALIASES: dict[str, str] = {
+        "str": "strength", "dex": "dexterity", "con": "constitution",
+        "int": "intelligence", "wis": "wisdom", "cha": "charisma",
+        "perception": "wisdom", "insight": "wisdom",
+        "athletics": "strength", "acrobatics": "dexterity",
+        "stealth": "dexterity", "arcana": "intelligence",
+        "investigation": "intelligence", "nature": "intelligence",
+        "religion": "intelligence", "persuasion": "charisma",
+        "deception": "charisma", "intimidation": "charisma",
+        "medicine": "wisdom", "survival": "wisdom",
+    }
+
+    def _resolve_stat_check(self, raw: str | None) -> str | None:
+        """Resolve a stat name from LLM output to a valid canonical stat."""
+        if not raw:
+            return None
+        normalized = raw.lower().strip()
+        if normalized in Stats.VALID_STATS:
+            return normalized
+        mapped = self._STAT_ALIASES.get(normalized)
+        if mapped:
+            return mapped
+        logger.warning(f"Invalid stat check '{raw}', disabling stat gate")
+        return None
+
     def _convert_secret(
         self, gen: GeneratedSecret, room_id: str, available_items: dict[str, Item]
     ) -> RoomSecret:
         secret_id = f"{_slugify(gen.trigger_concept[:30])}_{room_id}"
 
-        # For item rewards, create the item if it doesn't exist
+        # For item rewards, create a real Item object
         reward_item_id = None
         if gen.reward_type == "item" and gen.reward_description:
             self._item_counter += 1
             item_id = f"secret_{_slugify(gen.reward_description)}_{self._item_counter}"
             reward_item_id = item_id
+
+            # Determine item type from name heuristics
+            name_lower = gen.reward_description.lower()
+            if "key" in name_lower:
+                item_type = ItemType.KEY
+            elif any(w in name_lower for w in ("potion", "salve", "elixir", "balm", "herb")):
+                item_type = ItemType.CONSUMABLE
+            else:
+                item_type = ItemType.MISC
+
+            item = Item(
+                id=item_id,
+                name=gen.reward_description,
+                tags=[room_id, "secret"],
+                item_type=item_type,
+                weight=0.5 if item_type == ItemType.KEY else 1.0,
+                description_prompt=f"Discovered hidden in {room_id}.",
+            )
+            # Add to available_items so it flows into GameState.items
+            available_items[item_id] = item
+
+        # Resolve reveal_exit direction
+        reward_exit_dir = None
+        if gen.reward_type == "reveal_exit":
+            reward_exit_dir = gen.reward_exit_direction or gen.reward_description
+
+        # Validate stat check
+        stat_check = self._resolve_stat_check(gen.stat_check)
 
         return RoomSecret(
             id=secret_id,
@@ -279,6 +333,7 @@ class Seeder:
             reward_item_id=reward_item_id,
             reward_flag=gen.reward_description if gen.reward_type == "flag" else None,
             reward_hp=gen.reward_hp if gen.reward_type == "heal" else 0,
-            stat_check=gen.stat_check,
-            stat_dc=gen.stat_dc,
+            reward_exit_direction=reward_exit_dir,
+            stat_check=stat_check,
+            stat_dc=max(5, min(20, gen.stat_dc)),
         )

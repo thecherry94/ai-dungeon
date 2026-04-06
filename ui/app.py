@@ -258,23 +258,46 @@ class GameApp(App):
         ]
         exit_dirs = [e.direction for e in room.exits if not e.hidden]
 
-        # Try LLM narration
-        if self.narrator and self.narrator.available:
-            narration = self.narrator.narrate_room(
-                room_name=room.name,
-                description=room.description_prompt,
-                tags=room.tags,
-                first_visit=first_visit,
-                items=item_names,
-                npcs=npc_names,
-                exits=exit_dirs,
-                player=self.engine.state.player,
-                game_state=self.engine.state,
-            )
-            log.narrate(narration)
+        if first_visit:
+            # First visit — call LLM and cache the result
+            if self.narrator and self.narrator.available:
+                narration = self.narrator.narrate_room(
+                    room_name=room.name,
+                    description=room.description_prompt,
+                    tags=room.tags,
+                    first_visit=True,
+                    items=item_names,
+                    npcs=npc_names,
+                    exits=exit_dirs,
+                    player=self.engine.state.player,
+                    game_state=self.engine.state,
+                )
+                room.cached_narration = narration
+                log.narrate(narration)
+            else:
+                log.narrate(f"You enter the {room.name}.")
+                log.narrate(room.description_prompt)
+        elif room.cached_narration:
+            # Revisit with cache — skip LLM entirely
+            log.narrate(f"You return to the {room.name}.")
         else:
-            log.narrate(f"You {'enter' if first_visit else 'return to'} the {room.name}.")
-            log.narrate(room.description_prompt)
+            # Revisit without cache (old save or edge case) — call LLM once, cache it
+            if self.narrator and self.narrator.available:
+                narration = self.narrator.narrate_room(
+                    room_name=room.name,
+                    description=room.description_prompt,
+                    tags=room.tags,
+                    first_visit=False,
+                    items=item_names,
+                    npcs=npc_names,
+                    exits=exit_dirs,
+                    player=self.engine.state.player,
+                    game_state=self.engine.state,
+                )
+                room.cached_narration = narration
+                log.narrate(narration)
+            else:
+                log.narrate(f"You return to the {room.name}.")
 
         log.narrate("")
 
@@ -354,18 +377,21 @@ class GameApp(App):
                     log.narrate_event(f"Discovery: {discovery.get('narration', '')}")
                     if discovery.get("healed"):
                         log.narrate_success(f"Recovered {discovery['healed']} HP.")
-                        self.notify(f"Secret found. +{discovery['healed']} HP", severity="information")
+                        self.notify(f"Secret found — +{discovery['healed']} HP", severity="information")
                     elif discovery.get("item_id"):
                         item = self.engine.state.items.get(discovery["item_id"])
                         log.narrate_loot(f"Found: {item.name if item else discovery['item_id']}")
-                        self.notify(f"Secret found: {item.name if item else 'item'}", severity="information")
+                        self.notify(f"Secret found — {item.name if item else 'item'}", severity="information")
+                    elif discovery.get("lore"):
+                        self.notify("Ancient lore discovered", severity="information")
                     elif discovery.get("flag"):
                         self.notify(f"Discovered: {discovery['flag']}", severity="information")
                     elif discovery.get("revealed_exit"):
                         log.narrate_success(f"A hidden path {discovery['revealed_exit']} is revealed.")
-                        self.notify(f"Hidden passage found", severity="information")
+                        self.notify("Hidden passage found", severity="information")
                     else:
                         self.notify("You discovered something.", severity="information")
+                    self._refresh_ui()
                 elif discovery.get("stat_failed"):
                     log.narrate_system(
                         f"  You sense there's something here, but can't quite reach it. "

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Optional
+from typing import ClassVar, Optional
 
 from pydantic import BaseModel, Field
 
@@ -14,6 +14,11 @@ from pydantic import BaseModel, Field
 
 class Stats(BaseModel):
     """Classic 6 ability scores, range 3-18."""
+    VALID_STATS: ClassVar[set[str]] = {
+        "strength", "dexterity", "constitution",
+        "intelligence", "wisdom", "charisma",
+    }
+
     strength: int = Field(ge=3, le=18)
     dexterity: int = Field(ge=3, le=18)
     constitution: int = Field(ge=3, le=18)
@@ -155,6 +160,7 @@ class Room(BaseModel):
     secrets: list[RoomSecret] = Field(default_factory=list)
     visited: bool = False
     description_prompt: str = ""
+    cached_narration: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -381,6 +387,7 @@ class GeneratedSecret(BaseModel):
     reward_type: str = "lore"  # item, flag, heal, reveal_exit, lore
     reward_description: Optional[str] = None  # item name or flag name
     reward_hp: int = 0
+    reward_exit_direction: Optional[str] = None  # for reveal_exit: "north", "east", etc.
     stat_check: Optional[str] = None
     stat_dc: int = 10
 
